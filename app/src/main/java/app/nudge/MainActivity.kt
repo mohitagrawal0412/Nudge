@@ -134,9 +134,14 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
         if (uri != null) scope.launch {
             val saved = ReminderWallpaperUpdater.saveRestoreWallpaper(view.context, uri)
             hasRestoreWallpaper = saved || ReminderWallpaperUpdater.hasRestoreWallpaper(view.context)
+            val appliedNow = saved && reminders.isEmpty() && runCatching {
+                ReminderWallpaperUpdater.restoreIfApplied(view.context, force = true)
+            }.isSuccess
             snackbar.showSnackbar(
-                if (saved) "Wallpaper image saved. Nudge will restore it when the list is empty."
-                else "Could not save that image. Please choose another photo."
+                if (!saved) "Could not save that image. Please choose another photo."
+                else if (appliedNow) "Wallpaper saved and applied as a still image."
+                else if (reminders.isNotEmpty()) "Wallpaper saved. Nudge will restore it when the list is empty."
+                else "Wallpaper saved, but it could not be applied."
             )
         }
     }
@@ -282,7 +287,7 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
                         Text(if (hasRestoreWallpaper) "Change wallpaper to restore" else "Choose wallpaper to restore", color = palette.accent)
                     }
                     Text(
-                        "Choose the photo you use as your home wallpaper. Android does not let Nudge copy it directly.",
+                        "Choose the photo you use as your home wallpaper. Nudge crops it to one screen to keep it still.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.muted
                     )
