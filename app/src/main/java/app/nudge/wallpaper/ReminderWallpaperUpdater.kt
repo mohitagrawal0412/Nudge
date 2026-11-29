@@ -15,7 +15,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.ceil
 import kotlin.math.max
 
 object ReminderWallpaperUpdater {
@@ -83,30 +82,27 @@ object ReminderWallpaperUpdater {
     private fun apply(context: Context, reminders: List<Reminder>, dark: Boolean) {
         val manager = WallpaperManager.getInstance(context)
         val metrics = context.resources.displayMetrics
-        val screenWidth = metrics.widthPixels.coerceAtLeast(720)
-        val screenHeight = metrics.heightPixels.coerceAtLeast(1280)
-        val width = (manager.desiredMinimumWidth.takeIf { it > 0 } ?: screenWidth).coerceIn(screenWidth, 8192)
-        val height = (manager.desiredMinimumHeight.takeIf { it > 0 } ?: screenHeight).coerceIn(screenHeight, 4096)
+        // A multi-screen wallpaper lets launchers pan it as the user changes home pages.
+        // Render exactly one viewport so there is no extra horizontal area to scroll.
+        val width = metrics.widthPixels.coerceAtLeast(1)
+        val height = metrics.heightPixels.coerceAtLeast(1)
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         try {
-            drawWallpaper(Canvas(bitmap), width, height, screenWidth.toFloat(), reminders, dark)
+            drawWallpaper(Canvas(bitmap), width, height, reminders, dark)
             manager.setBitmap(bitmap, null, false, WallpaperManager.FLAG_SYSTEM)
         } finally {
             bitmap.recycle()
         }
     }
 
-    private fun drawWallpaper(canvas: Canvas, width: Int, height: Int, viewportWidth: Float, reminders: List<Reminder>, dark: Boolean) {
+    private fun drawWallpaper(canvas: Canvas, width: Int, height: Int, reminders: List<Reminder>, dark: Boolean) {
         val bg = if (dark) 0xFF1D1E1B.toInt() else 0xFFF7F6F2.toInt()
         val ink = if (dark) 0xFFECEBE5.toInt() else 0xFF252522.toInt()
         val muted = if (dark) 0xFFAAA99F.toInt() else 0xFF77736C.toInt()
         val accent = if (dark) 0xFFB6C5AA.toInt() else 0xFF64745D.toInt()
         canvas.drawColor(bg)
 
-        val pages = ceil(width / viewportWidth).toInt()
-        repeat(pages) { page ->
-            drawPage(canvas, page * viewportWidth, viewportWidth, height, reminders, ink, muted, accent)
-        }
+        drawPage(canvas, 0f, width.toFloat(), height, reminders, ink, muted, accent)
     }
 
     private fun drawPage(canvas: Canvas, pageLeft: Float, viewportWidth: Float, height: Int, reminders: List<Reminder>, ink: Int, muted: Int, accent: Int) {
