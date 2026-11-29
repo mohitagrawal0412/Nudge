@@ -3,8 +3,10 @@ package app.nudge.wallpaper
 import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
@@ -15,7 +17,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 object ReminderWallpaperUpdater {
     private const val RESTORE_WALLPAPER_FILE = "nudge_restore_home_wallpaper"
@@ -24,31 +28,19 @@ object ReminderWallpaperUpdater {
 
     suspend fun saveRestoreWallpaper(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
         val app = context.applicationContext
-        val destination = restoreWallpaperFile(app)
-        val temporary = File(app.filesDir, "$RESTORE_WALLPAPER_FILE.tmp")
-        try {
-            val input = app.contentResolver.openInputStream(uri) ?: return@withContext false
-            input.use { source -> temporary.outputStream().use { output -> source.copyTo(output) } }
-            try {
-                if (!temporary.renameTo(destination)) {
-                    temporary.copyTo(destination, overwrite = true)
-                    temporary.delete()
-                }
-            } catch (error: Exception) {
-                temporary.delete()
-                throw error
-            }
-            true
-        } catch (_: Exception) {
-            temporary.delete()
-            false
-        }
+        normalizeWallpaperImage(app, { app.contentResolver.openInputStream(uri) }, restoreWallpaperFile(app))
     }
 
     suspend fun refreshIfEnabled(context: Context, clearWhenEmpty: Boolean = true) {
         val app = context.applicationContext as NudgeApplication
         val repository = ReminderRepository(app.database.reminderDao(), app)
-        if (!repository.wallpaperEnabled.first()) return
+        if (!repository.wallpaperEnabled.first()) {
+            // A saved restore image may have been stored as a multi-screen image
+            // by an older build. Keep the user's wallpaper static even when Nudge's
+            // automatic reminder wallpaper is currently disabled.
+            if (clearWhenEmpty && repository.active.first().isEmpty()) restoreIfApplied(context)
+            return
+        }
         val reminders = repository.active.first()
         if (reminders.isEmpty()) {
             if (clearWhenEmpty) restoreIfApplied(context)
@@ -59,16 +51,33 @@ object ReminderWallpaperUpdater {
         repository.setWallpaperApplied(true)
     }
 
-    suspend fun restoreIfApplied(context: Context) {
+    suspend fun restoreIfApplied(context: Context, force: Boolean = false) {
         val app = context.applicationContext as NudgeApplication
         val repository = ReminderRepository(app.database.reminderDao(), app)
-        if (!repository.wallpaperApplied.first()) return
+        val restoreImage = restoreWallpaperFile(app)
+        val needsStaticMigration = restoreImage.isFile && !isScreenSized(app, restoreImage)
+        if (!force && !repository.wallpaperApplied.first() && !needsStaticMigration) return
         withContext(Dispatchers.IO) {
             val manager = WallpaperManager.getInstance(app)
-            val restoreImage = restoreWallpaperFile(app)
             if (restoreImage.isFile) {
-                restoreImage.inputStream().use { input ->
-                    manager.setStream(input, null, false, WallpaperManager.FLAG_SYSTEM)
+                // Normalize older saved images too; prior versions stored the original
+                // multi-screen photo, which made launchers pan it while changing pages.
+                val staticImage = File(app.filesDir, "$RESTORE_WALLPAPER_FILE.static")
+                if (normalizeWallpaperImage(app, { restoreImage.inputStream() }, staticImage)) {
+                    staticImage.inputStream().use { input ->
+                        manager.setStream(
+                            input,
+                            Rect(0, 0, app.resources.displayMetrics.widthPixels, app.resources.displayMetrics.heightPixels),
+                            false,
+                            WallpaperManager.FLAG_SYSTEM
+                        )
+                    }
+                    staticImage.copyTo(restoreImage, overwrite = true)
+                    staticImage.delete()
+                } else {
+                    restoreImage.inputStream().use { input ->
+                        manager.setStream(input, null, false, WallpaperManager.FLAG_SYSTEM)
+                    }
                 }
             } else {
                 manager.clear(WallpaperManager.FLAG_SYSTEM)
@@ -78,6 +87,87 @@ object ReminderWallpaperUpdater {
     }
 
     private fun restoreWallpaperFile(context: Context) = File(context.applicationContext.filesDir, RESTORE_WALLPAPER_FILE)
+
+    private fun isScreenSized(context: Context, image: File): Boolean {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        return try {
+            image.inputStream().use { BitmapFactory.decodeStream(it, null, options) }
+            options.outWidth == context.resources.displayMetrics.widthPixels &&
+                options.outHeight == context.resources.displayMetrics.heightPixels
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun normalizeWallpaperImage(
+        context: Context,
+        openInput: () -> java.io.InputStream?,
+        destination: File
+    ): Boolean {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        try {
+            val boundsInput = openInput() ?: return false
+            boundsInput.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+
+            val metrics = context.resources.displayMetrics
+            val targetWidth = metrics.widthPixels.coerceAtLeast(1)
+            val targetHeight = metrics.heightPixels.coerceAtLeast(1)
+            val temporary = File(destination.parentFile, "${destination.name}.tmp")
+            val fitScale = max(targetWidth.toFloat() / bounds.outWidth, targetHeight.toFloat() / bounds.outHeight)
+            var sampleSize = 1
+            while (sampleSize * 2 <= (1f / fitScale).toInt().coerceAtLeast(1)) sampleSize *= 2
+
+            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = openInput()?.use { BitmapFactory.decodeStream(it, null, decodeOptions) } ?: return false
+            try {
+                val targetAspect = targetWidth.toFloat() / targetHeight
+                val sourceAspect = decoded.width.toFloat() / decoded.height
+                val cropWidth: Int
+                val cropHeight: Int
+                if (sourceAspect > targetAspect) {
+                    cropHeight = decoded.height
+                    cropWidth = (cropHeight * targetAspect).roundToInt().coerceIn(1, decoded.width)
+                } else {
+                    cropWidth = decoded.width
+                    cropHeight = (cropWidth / targetAspect).roundToInt().coerceIn(1, decoded.height)
+                }
+                val cropLeft = (decoded.width - cropWidth) / 2
+                val cropTop = (decoded.height - cropHeight) / 2
+                val cropped = Bitmap.createBitmap(decoded, cropLeft, cropTop, cropWidth, cropHeight)
+                try {
+                    val outputBitmap = if (cropped.width == targetWidth && cropped.height == targetHeight) {
+                        cropped
+                    } else {
+                        Bitmap.createScaledBitmap(cropped, targetWidth, targetHeight, true)
+                    }
+                    try {
+                        val encoded = FileOutputStream(temporary).use { output ->
+                            outputBitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)
+                        }
+                        if (!encoded) {
+                            temporary.delete()
+                            return false
+                        }
+                        if (!temporary.renameTo(destination)) {
+                            temporary.copyTo(destination, overwrite = true)
+                            temporary.delete()
+                        }
+                        return true
+                    } finally {
+                        if (outputBitmap !== cropped) outputBitmap.recycle()
+                    }
+                } finally {
+                    if (cropped !== decoded) cropped.recycle()
+                }
+            } finally {
+                decoded.recycle()
+            }
+        } catch (_: Exception) {
+            File(destination.parentFile, "${destination.name}.tmp").delete()
+            return false
+        }
+    }
 
     private fun apply(context: Context, reminders: List<Reminder>, dark: Boolean) {
         val manager = WallpaperManager.getInstance(context)
@@ -89,7 +179,12 @@ object ReminderWallpaperUpdater {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         try {
             drawWallpaper(Canvas(bitmap), width, height, reminders, dark)
-            manager.setBitmap(bitmap, null, false, WallpaperManager.FLAG_SYSTEM)
+            manager.setBitmap(
+                bitmap,
+                Rect(0, 0, width, height),
+                false,
+                WallpaperManager.FLAG_SYSTEM
+            )
         } finally {
             bitmap.recycle()
         }
