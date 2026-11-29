@@ -191,64 +191,110 @@ object ReminderWallpaperUpdater {
     }
 
     private fun drawWallpaper(canvas: Canvas, width: Int, height: Int, reminders: List<Reminder>, dark: Boolean) {
-        val bg = if (dark) 0xFF1D1E1B.toInt() else 0xFFF7F6F2.toInt()
-        val ink = if (dark) 0xFFECEBE5.toInt() else 0xFF252522.toInt()
-        val muted = if (dark) 0xFFAAA99F.toInt() else 0xFF77736C.toInt()
-        val accent = if (dark) 0xFFB6C5AA.toInt() else 0xFF64745D.toInt()
-        canvas.drawColor(bg)
-
-        drawPage(canvas, 0f, width.toFloat(), height, reminders, ink, muted, accent)
+        val colors = if (dark) {
+            WallpaperColors(
+                background = 0xFF171A17.toInt(),
+                card = 0xFF252A25.toInt(),
+                ink = 0xFFF2F3ED.toInt(),
+                muted = 0xFFB0B9AC.toInt(),
+                accent = 0xFFB6C5AA.toInt()
+            )
+        } else {
+            WallpaperColors(
+                background = 0xFFF4F3EE.toInt(),
+                card = 0xFFFFFEFB.toInt(),
+                ink = 0xFF272B25.toInt(),
+                muted = 0xFF74796F.toInt(),
+                accent = 0xFF64745D.toInt()
+            )
+        }
+        canvas.drawColor(colors.background)
+        drawPage(canvas, width.toFloat(), height, reminders, colors)
     }
 
-    private fun drawPage(canvas: Canvas, pageLeft: Float, viewportWidth: Float, height: Int, reminders: List<Reminder>, ink: Int, muted: Int, accent: Int) {
+    private data class WallpaperColors(val background: Int, val card: Int, val ink: Int, val muted: Int, val accent: Int)
+
+    private fun drawPage(canvas: Canvas, viewportWidth: Float, height: Int, reminders: List<Reminder>, colors: WallpaperColors) {
         val scale = viewportWidth / 440f
-        val left = pageLeft + viewportWidth * 0.11f
-        val contentWidth = viewportWidth * 0.78f
-        val brandPaint = paint(muted, 12f * scale, Typeface.create("sans-serif-medium", Typeface.NORMAL))
+        val left = viewportWidth * 0.10f
+        val contentWidth = viewportWidth * 0.80f
+        val brandPaint = paint(colors.muted, 11f * scale, Typeface.create("sans-serif-medium", Typeface.NORMAL))
         brandPaint.letterSpacing = 0.18f
-        canvas.drawText("NUDGE", left, height * 0.255f, brandPaint)
+        canvas.drawText("N U D G E", left, height * 0.245f, brandPaint)
 
-        val headingPaint = paint(ink, 35f * scale, Typeface.create("sans-serif", Typeface.NORMAL))
-        canvas.drawText("Remember", left, height * 0.305f, headingPaint)
+        val headingPaint = paint(colors.ink, 32f * scale, Typeface.create("sans-serif-medium", Typeface.NORMAL))
+        val headingBaseline = height * 0.302f
+        canvas.drawText("Remember", left, headingBaseline, headingPaint)
 
-        val bodyPaint = paint(ink, 17f * scale, Typeface.create("sans-serif", Typeface.NORMAL))
-        val startY = height * 0.355f
-        val textLeft = left + 10f * scale
-        val textWidth = contentWidth - 10f * scale
-        var y = startY
-        val lineHeight = 24f * scale
-        val rowGap = 25f * scale
-        val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
-        val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accent
-            alpha = 64
-            strokeWidth = 1f * scale
+        val countText = "${reminders.size} ${if (reminders.size == 1) "NUDGE" else "NUDGES"}"
+        val countPaint = paint(colors.accent, 10f * scale, Typeface.create("sans-serif-medium", Typeface.NORMAL))
+        countPaint.textAlign = Paint.Align.CENTER
+        val countChipWidth = countPaint.measureText(countText) + 20f * scale
+        val countChipHeight = 25f * scale
+        val chipCenterX = left + contentWidth - countChipWidth / 2f
+        val chipCenterY = headingBaseline - headingPaint.textSize * 0.38f
+        val chipRect = RectF(
+            chipCenterX - countChipWidth / 2f,
+            chipCenterY - countChipHeight / 2f,
+            chipCenterX + countChipWidth / 2f,
+            chipCenterY + countChipHeight / 2f
+        )
+        val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colors.accent
+            alpha = if (darkenForContrast(colors.background)) 36 else 28
         }
+        canvas.drawRoundRect(chipRect, countChipHeight / 2f, countChipHeight / 2f, chipPaint)
+        canvas.drawText(countText, chipCenterX, chipCenterY - (countPaint.ascent() + countPaint.descent()) / 2f, countPaint)
 
-        reminders.take(5).forEachIndexed { index, reminder ->
+        val labelPaint = paint(colors.muted, 11f * scale, Typeface.create("sans-serif-medium", Typeface.NORMAL))
+        labelPaint.letterSpacing = 0.08f
+        canvas.drawText("YOUR LIST", left, height * 0.337f, labelPaint)
+
+        val bodyPaint = paint(colors.ink, 16f * scale, Typeface.create("sans-serif", Typeface.NORMAL))
+        val lineHeight = 22f * scale
+        val horizontalPadding = 17f * scale
+        val verticalPadding = 14f * scale
+        val checkboxSize = 16f * scale
+        val checkboxTextGap = 13f * scale
+        val textLeft = left + horizontalPadding + checkboxSize + checkboxTextGap
+        val textWidth = contentWidth - (textLeft - left) - horizontalPadding
+        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.card }
+        val checkboxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colors.accent
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f * scale
+        }
+        val cardTop = height * 0.36f
+        val cardGap = 9f * scale
+        var top = cardTop
+
+        reminders.take(5).forEach { reminder ->
             val lines = wrap(reminder.text, bodyPaint, textWidth, 2)
-            val blockHeight = max(lineHeight, lines.size * lineHeight)
-            val markerTop = y - bodyPaint.textSize * 0.68f
-            val markerBottom = markerTop + blockHeight - bodyPaint.textSize * 0.12f
-            canvas.drawRoundRect(
-                RectF(left, markerTop, left + 3f * scale, markerBottom),
-                1.5f * scale,
-                1.5f * scale,
-                markerPaint
-            )
-            lines.forEachIndexed { index, line -> canvas.drawText(line, textLeft, y + index * lineHeight, bodyPaint) }
-            if (index < reminders.take(5).lastIndex) {
-                val dividerY = y + blockHeight + rowGap * 0.48f
-                canvas.drawLine(textLeft, dividerY, left + contentWidth, dividerY, dividerPaint)
+            val textBlockHeight = max(lineHeight, lines.size * lineHeight)
+            val cardHeight = textBlockHeight + verticalPadding * 2f
+            val cardRect = RectF(left, top, left + contentWidth, top + cardHeight)
+            val cornerRadius = 15f * scale
+            canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, cardPaint)
+
+            val checkboxLeft = left + horizontalPadding
+            val checkboxTop = top + (cardHeight - checkboxSize) / 2f
+            val checkboxRect = RectF(checkboxLeft, checkboxTop, checkboxLeft + checkboxSize, checkboxTop + checkboxSize)
+            canvas.drawRoundRect(checkboxRect, 4f * scale, 4f * scale, checkboxPaint)
+
+            val firstBaseline = top + (cardHeight - textBlockHeight) / 2f - bodyPaint.ascent()
+            lines.forEachIndexed { lineIndex, line ->
+                canvas.drawText(line, textLeft, firstBaseline + lineIndex * lineHeight, bodyPaint)
             }
-            y += blockHeight + rowGap
+            top += cardHeight + cardGap
         }
 
         if (reminders.size > 5) {
-            val overflowPaint = paint(muted, 14f * scale, Typeface.create("sans-serif", Typeface.NORMAL))
-            canvas.drawText("+${reminders.size - 5} more", textLeft, y, overflowPaint)
+            val overflowPaint = paint(colors.muted, 12f * scale, Typeface.create("sans-serif-medium", Typeface.NORMAL))
+            canvas.drawText("+${reminders.size - 5} more", textLeft, top - cardGap + 18f * scale, overflowPaint)
         }
     }
+
+    private fun darkenForContrast(color: Int): Boolean = android.graphics.Color.red(color) < 128
 
     private fun paint(color: Int, size: Float, typeface: Typeface) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         this.color = color
