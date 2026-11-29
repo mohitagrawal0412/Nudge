@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -99,17 +100,25 @@ private fun NudgeRoot(model: NudgeViewModel = viewModel()) {
     MaterialTheme(colorScheme = palette) { NudgeScreen(model, isDark) }
 }
 
-private data class NudgePalette(val background: Color, val ink: Color, val muted: Color, val line: Color, val accent: Color)
+private data class NudgePalette(
+    val background: Color,
+    val surface: Color,
+    val softSurface: Color,
+    val ink: Color,
+    val muted: Color,
+    val line: Color,
+    val accent: Color
+)
 
 private fun lightColorScheme() = androidx.compose.material3.lightColorScheme(
     primary = Color(0xFF64745D), onPrimary = Color.White,
-    background = Color(0xFFF7F6F2), surface = Color(0xFFF7F6F2), onSurface = Color(0xFF252522),
+    background = Color(0xFFF7F6F2), surface = Color(0xFFFFFEFB), surfaceVariant = Color(0xFFF0EFE9), onSurface = Color(0xFF252522),
     secondary = Color(0xFF77736C), outline = Color(0xFFE5E3DC)
 )
 
 private fun darkColorScheme() = androidx.compose.material3.darkColorScheme(
     primary = Color(0xFFB6C5AA), onPrimary = Color(0xFF1F281C),
-    background = Color(0xFF1D1E1B), surface = Color(0xFF1D1E1B), onSurface = Color(0xFFECEBE5),
+    background = Color(0xFF1D1E1B), surface = Color(0xFF252622), surfaceVariant = Color(0xFF2C2E29), onSurface = Color(0xFFECEBE5),
     secondary = Color(0xFFAAA99F), outline = Color(0xFF3A3B36)
 )
 
@@ -118,7 +127,15 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
     val reminders by model.reminders.collectAsState()
     val completedReminders by model.completedReminders.collectAsState()
     val wallpaperEnabled by model.wallpaperEnabled.collectAsState()
-    val palette = NudgePalette(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.outline, MaterialTheme.colorScheme.primary)
+    val palette = NudgePalette(
+        background = MaterialTheme.colorScheme.background,
+        surface = MaterialTheme.colorScheme.surface,
+        softSurface = MaterialTheme.colorScheme.surfaceVariant,
+        ink = MaterialTheme.colorScheme.onSurface,
+        muted = MaterialTheme.colorScheme.secondary,
+        line = MaterialTheme.colorScheme.outline,
+        accent = MaterialTheme.colorScheme.primary
+    )
     var input by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<Reminder?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -165,35 +182,91 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
         contentWindowInsets = WindowInsets.statusBars.union(WindowInsets.ime).union(WindowInsets.navigationBars),
         snackbarHost = { SnackbarHost(hostState = snackbar) }
     ) { insets ->
-        Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 26.dp)) {
-            Row(Modifier.fillMaxWidth().padding(top = 15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("NUDGE", style = MaterialTheme.typography.labelMedium, color = palette.muted, letterSpacing = 2.2.sp, fontWeight = FontWeight.SemiBold)
-                IconButton(onClick = { settingsOpen = true }, modifier = Modifier.size(48.dp).semantics { contentDescription = "Settings" }) {
-                    Text("···", color = palette.muted, fontSize = 23.sp, fontWeight = FontWeight.Medium)
+        Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 22.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                    Box(
+                        Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(palette.accent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("N", color = if (isDark) palette.ink else Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text("Nudge", style = MaterialTheme.typography.titleMedium, color = palette.ink, fontWeight = FontWeight.SemiBold)
+                        Text("A little more present", style = MaterialTheme.typography.labelSmall, color = palette.muted)
+                    }
                 }
-            }
-            Spacer(Modifier.height(34.dp))
-            Text("Remember", style = MaterialTheme.typography.headlineLarge, color = palette.ink, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.8).sp)
-            Spacer(Modifier.height(8.dp))
-            Text("A little help holding things in mind.", style = MaterialTheme.typography.bodyLarge, color = palette.muted)
-            if (completedReminders.isNotEmpty()) {
-                TextButton(
-                    onClick = { historyOpen = true },
-                    modifier = Modifier.align(Alignment.End).padding(top = 2.dp)
+                Row(
+                    Modifier.clip(RoundedCornerShape(15.dp)).background(palette.softSurface)
+                        .clickable { settingsOpen = true }
+                        .semantics { contentDescription = "Settings" }
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Completed · ${completedReminders.size}", color = palette.accent)
+                    Text("Settings", color = palette.ink, style = MaterialTheme.typography.labelLarge)
                 }
             }
             Spacer(Modifier.height(30.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Remember", style = MaterialTheme.typography.headlineLarge, color = palette.ink, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.8).sp)
+                if (reminders.isNotEmpty()) {
+                    Text(
+                        "${reminders.size} ${if (reminders.size == 1) "reminder" else "reminders"}",
+                        color = palette.accent,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.clip(CircleShape).background(palette.softSurface).padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("Keep the little things close.", style = MaterialTheme.typography.bodyLarge, color = palette.muted)
+            if (completedReminders.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 18.dp).clip(RoundedCornerShape(15.dp))
+                        .background(palette.softSurface).clickable { historyOpen = true }
+                        .padding(horizontal = 15.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("✓", color = palette.accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Completed", color = palette.ink, style = MaterialTheme.typography.labelLarge)
+                        Text("${completedReminders.size}", color = palette.muted, style = MaterialTheme.typography.labelMedium)
+                    }
+                    Text("›", color = palette.muted, fontSize = 23.sp)
+                }
+            }
+            Spacer(Modifier.height(22.dp))
 
             if (reminders.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("Nothing to remember right now.", color = palette.muted, style = MaterialTheme.typography.bodyMedium)
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(palette.surface)
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(Modifier.size(54.dp).clip(RoundedCornerShape(18.dp)).background(palette.softSurface), contentAlignment = Alignment.Center) {
+                        Text("✦", color = palette.accent, fontSize = 24.sp)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text("Room for what matters", color = palette.ink, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Add a reminder below and it’ll be here when you need it.", color = palette.muted, style = MaterialTheme.typography.bodyMedium)
                 }
             } else {
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Top) {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth().padding(top = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
                     items(reminders, key = { it.id }) { reminder ->
-                        ReminderRow(reminder, palette,
+                        ReminderRow(
+                            reminder,
+                            palette,
                             onComplete = {
                                 model.complete(reminder.id)
                                 scope.launch {
@@ -208,22 +281,28 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
                                     val result = snackbar.showSnackbar("Nudge deleted", "Undo", withDismissAction = true, duration = SnackbarDuration.Short)
                                     if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) model.restore(reminder)
                                 }
-                            })
+                            }
+                        )
                     }
                 }
             }
 
-            Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 12.dp).clip(RoundedCornerShape(21.dp))
+                    .background(palette.surface).border(1.dp, palette.line.copy(alpha = 0.8f), RoundedCornerShape(21.dp))
+                    .padding(start = 17.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 BasicTextField(
                     value = input,
                     onValueChange = { input = it },
-                    modifier = Modifier.weight(1f).height(54.dp).focusRequester(remember { FocusRequester() }),
+                    modifier = Modifier.weight(1f).heightIn(min = 50.dp).focusRequester(remember { FocusRequester() }),
                     textStyle = TextStyle(color = palette.ink, fontSize = 16.sp),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submitReminder(input, model, { input = ""; keyboard?.hide(); focus.clearFocus() }, snackbar, scope) }),
                     decorationBox = { inner ->
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.fillMaxWidth().heightIn(min = 50.dp), contentAlignment = Alignment.CenterStart) {
                             if (input.isBlank()) Text("Remember to…", color = palette.muted, fontSize = 16.sp)
                             inner()
                         }
@@ -232,8 +311,10 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
                 IconButton(
                     onClick = { submitReminder(input, model, { input = ""; keyboard?.hide(); focus.clearFocus() }, snackbar, scope) },
                     enabled = input.isNotBlank(),
-                    modifier = Modifier.size(48.dp).clip(CircleShape).background(if (input.isNotBlank()) palette.accent else Color.Transparent).semantics { contentDescription = "Add reminder" }
-                ) { Text("＋", color = if (input.isNotBlank()) palette.background else palette.muted, fontSize = 24.sp) }
+                    modifier = Modifier.size(46.dp).clip(RoundedCornerShape(16.dp))
+                        .background(if (input.isNotBlank()) palette.accent else palette.softSurface)
+                        .semantics { contentDescription = "Add reminder" }
+                ) { Text("↑", color = if (input.isNotBlank()) Color.White else palette.muted, fontSize = 23.sp, fontWeight = FontWeight.Medium) }
             }
         }
     }
@@ -370,18 +451,18 @@ private fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onC
 private fun ReminderRow(reminder: Reminder, palette: NudgePalette, onComplete: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     var drag by remember(reminder.id) { mutableFloatStateOf(0f) }
     Row(
-            Modifier.fillMaxWidth().heightIn(min = 60.dp)
+            Modifier.fillMaxWidth().heightIn(min = 68.dp).clip(RoundedCornerShape(20.dp)).background(palette.surface)
                 .pointerInput(reminder.id) {
                     detectHorizontalDragGestures(onHorizontalDrag = { _, delta -> drag += delta }, onDragEnd = { if (drag < -90f) onDelete(); drag = 0f })
                 },
             verticalAlignment = Alignment.CenterVertically
     ) {
-            Box(Modifier.size(48.dp).semantics { contentDescription = "Complete ${reminder.text}" }.toggleable(value = false, role = Role.Checkbox, onValueChange = { onComplete() }), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(23.dp).clip(CircleShape).border(1.dp, palette.muted.copy(alpha = .65f), CircleShape))
+            Box(Modifier.padding(start = 12.dp).size(42.dp).semantics { contentDescription = "Complete ${reminder.text}" }.toggleable(value = false, role = Role.Checkbox, onValueChange = { onComplete() }), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(22.dp).clip(RoundedCornerShape(7.dp)).border(1.5.dp, palette.muted.copy(alpha = .65f), RoundedCornerShape(7.dp)))
             }
             Text(
                 reminder.text,
-                modifier = Modifier.weight(1f).clickable(onClick = onEdit).padding(vertical = 17.dp),
+                modifier = Modifier.weight(1f).clickable(onClick = onEdit).padding(horizontal = 12.dp, vertical = 17.dp),
                 color = palette.ink,
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = 3,
