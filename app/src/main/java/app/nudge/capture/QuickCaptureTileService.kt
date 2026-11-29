@@ -83,7 +83,9 @@ class QuickCaptureTileService : TileService() {
 
     companion object {
         fun pinVoiceShortcut(context: android.content.Context): Boolean {
-            val intent = Intent(context, VoiceStampActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val intent = Intent(context, VoiceStampActivity::class.java)
+                .setAction(Intent.ACTION_VIEW)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val manager = context.getSystemService(android.content.pm.ShortcutManager::class.java)
             if (manager == null || !manager.isRequestPinShortcutSupported) return false
             val shortcut = android.content.pm.ShortcutInfo.Builder(context, "voice_stamp")
