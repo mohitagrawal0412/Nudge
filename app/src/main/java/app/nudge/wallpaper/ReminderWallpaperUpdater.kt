@@ -7,16 +7,45 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.net.Uri
 import app.nudge.NudgeApplication
 import app.nudge.data.Reminder
 import app.nudge.data.ReminderRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.ceil
 import kotlin.math.max
 
 object ReminderWallpaperUpdater {
+    private const val RESTORE_WALLPAPER_FILE = "nudge_restore_home_wallpaper"
+
+    fun hasRestoreWallpaper(context: Context): Boolean = restoreWallpaperFile(context).isFile
+
+    suspend fun saveRestoreWallpaper(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        val destination = restoreWallpaperFile(app)
+        val temporary = File(app.filesDir, "$RESTORE_WALLPAPER_FILE.tmp")
+        try {
+            val input = app.contentResolver.openInputStream(uri) ?: return@withContext false
+            input.use { source -> temporary.outputStream().use { output -> source.copyTo(output) } }
+            try {
+                if (!temporary.renameTo(destination)) {
+                    temporary.copyTo(destination, overwrite = true)
+                    temporary.delete()
+                }
+            } catch (error: Exception) {
+                temporary.delete()
+                throw error
+            }
+            true
+        } catch (_: Exception) {
+            temporary.delete()
+            false
+        }
+    }
+
     suspend fun refreshIfEnabled(context: Context, clearWhenEmpty: Boolean = true) {
         val app = context.applicationContext as NudgeApplication
         val repository = ReminderRepository(app.database.reminderDao(), app)
@@ -36,10 +65,20 @@ object ReminderWallpaperUpdater {
         val repository = ReminderRepository(app.database.reminderDao(), app)
         if (!repository.wallpaperApplied.first()) return
         withContext(Dispatchers.IO) {
-            WallpaperManager.getInstance(app).clear(WallpaperManager.FLAG_SYSTEM)
+            val manager = WallpaperManager.getInstance(app)
+            val restoreImage = restoreWallpaperFile(app)
+            if (restoreImage.isFile) {
+                restoreImage.inputStream().use { input ->
+                    manager.setStream(input, null, false, WallpaperManager.FLAG_SYSTEM)
+                }
+            } else {
+                manager.clear(WallpaperManager.FLAG_SYSTEM)
+            }
         }
         repository.setWallpaperApplied(false)
     }
+
+    private fun restoreWallpaperFile(context: Context) = File(context.applicationContext.filesDir, RESTORE_WALLPAPER_FILE)
 
     private fun apply(context: Context, reminders: List<Reminder>, dark: Boolean) {
         val manager = WallpaperManager.getInstance(context)

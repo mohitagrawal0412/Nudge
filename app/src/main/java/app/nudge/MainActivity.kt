@@ -3,6 +3,8 @@ package app.nudge
 import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -78,6 +80,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import app.nudge.data.Reminder
 import app.nudge.capture.QuickCaptureTileService
 import app.nudge.ui.NudgeViewModel
+import app.nudge.wallpaper.ReminderWallpaperUpdater
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -126,6 +129,17 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val view = LocalView.current
+    var hasRestoreWallpaper by remember(view) { mutableStateOf(ReminderWallpaperUpdater.hasRestoreWallpaper(view.context)) }
+    val restoreWallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            val saved = ReminderWallpaperUpdater.saveRestoreWallpaper(view.context, uri)
+            hasRestoreWallpaper = saved || ReminderWallpaperUpdater.hasRestoreWallpaper(view.context)
+            snackbar.showSnackbar(
+                if (saved) "Wallpaper image saved. Nudge will restore it when the list is empty."
+                else "Could not save that image. Please choose another photo."
+            )
+        }
+    }
     LaunchedEffect(model) {
         model.messages.collect { message -> snackbar.showSnackbar(message) }
     }
@@ -264,6 +278,14 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
                             } else model.setWallpaperEnabled(false)
                         }
                     )
+                    TextButton(onClick = { restoreWallpaperPicker.launch("image/*") }) {
+                        Text(if (hasRestoreWallpaper) "Change wallpaper to restore" else "Choose wallpaper to restore", color = palette.accent)
+                    }
+                    Text(
+                        "Choose the photo you use as your home wallpaper. Android does not let Nudge copy it directly.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.muted
+                    )
                     Spacer(Modifier.height(6.dp))
                     Text("This does not change the lock screen.", style = MaterialTheme.typography.bodySmall, color = palette.muted)
                 }
@@ -277,7 +299,7 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
     if (wallpaperConfirmationOpen) AlertDialog(
         onDismissRequest = { wallpaperConfirmationOpen = false },
         title = { Text("Use reminder wallpaper?") },
-        text = { Text("Nudge will replace your home wallpaper with active reminders and refresh it as they change. When the list becomes empty, Android's built-in wallpaper returns. Android does not let Nudge save a custom wallpaper automatically, so make sure you can reapply yours if needed. The lock screen is unchanged.") },
+        text = { Text("Nudge replaces your home wallpaper with active reminders and refreshes it as they change. Choose the photo you want restored in Settings. When the list becomes empty, Nudge restores that photo; if you have not chosen one, Android's built-in wallpaper returns. The lock screen is unchanged.") },
         confirmButton = { TextButton(onClick = { wallpaperConfirmationOpen = false; model.setWallpaperEnabled(true) }) { Text("Replace wallpaper") } },
         dismissButton = { TextButton(onClick = { wallpaperConfirmationOpen = false }) { Text("Cancel") } },
         containerColor = palette.background,

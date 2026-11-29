@@ -53,8 +53,12 @@ class NudgeViewModel(application: Application) : AndroidViewModel(application) {
         repository.setWallpaperEnabled(enabled)
         if (!enabled) {
             try {
+                val hasRestoreImage = ReminderWallpaperUpdater.hasRestoreWallpaper(getApplication())
                 ReminderWallpaperUpdater.restoreIfApplied(getApplication())
-                _messages.tryEmit("Automatic updates stopped. Android's default wallpaper was restored.")
+                _messages.tryEmit(
+                    if (hasRestoreImage) "Automatic updates stopped. Your saved home wallpaper was restored."
+                    else "Automatic updates stopped. Android's default wallpaper was restored. Choose a photo in Settings to restore your custom wallpaper next time."
+                )
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 _messages.tryEmit("Automatic updates stopped, but Android could not restore its default wallpaper.")

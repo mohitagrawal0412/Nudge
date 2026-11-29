@@ -12,9 +12,12 @@
     <string name="quick_capture_saved">Reminder added</string>
     <string name="quick_capture_failed">Could not add reminder</string>
     <string name="voice_stamp_title">Voice stamp</string>
-    <string name="voice_stamp_instruction">Hold the button, say a short reminder, then release.</string>
-    <string name="voice_stamp_hold">Hold to speak</string>
-    <string name="voice_stamp_listening">Listening… keep holding</string>
+    <string name="voice_stamp_instruction">Tap Start, wait for Listening, say the full reminder, then tap Finish. Check the words before adding.</string>
+    <string name="voice_stamp_hold">Tap to start speaking</string>
+    <string name="voice_stamp_finish">Tap to finish speaking</string>
+    <string name="voice_stamp_listening">Listening… say your full reminder.</string>
+    <string name="voice_stamp_starting">Starting speech recognition… wait for Listening before speaking.</string>
+    <string name="voice_stamp_review">Check the transcript and correct any words before adding.</string>
     <string name="voice_stamp_saving">Saving reminder…</string>
     <string name="voice_stamp_saved">Added to your wallpaper</string>
     <string name="voice_stamp_no_audio">Microphone permission is needed for voice capture.</string>

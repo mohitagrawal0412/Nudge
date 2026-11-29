@@ -13,10 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,9 +23,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -51,6 +51,8 @@ class VoiceStampActivity : ComponentActivity() {
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
     private var status by mutableStateOf("")
+    private var transcript by mutableStateOf("")
+    private var showTranscriptReview by mutableStateOf(false)
 
     private val permissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -85,21 +87,13 @@ class VoiceStampActivity : ComponentActivity() {
                             Box(
                                 Modifier.fillMaxWidth().height(78.dp).clip(RoundedCornerShape(24.dp))
                                     .background(accent)
-                                    .pointerInput(Unit) {
-                                        awaitEachGesture {
-                                            val down = awaitFirstDown(requireUnconsumed = false)
-                                            val longPress = awaitLongPressOrCancellation(down.id)
-                                            if (longPress != null) {
-                                                beginListening()
-                                                waitForUpOrCancellation()
-                                                endListening()
-                                            }
-                                        }
+                                    .clickable {
+                                        if (listening) endListening() else beginListening()
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    stringResource(if (listening) R.string.voice_stamp_listening else R.string.voice_stamp_hold),
+                                    stringResource(if (listening) R.string.voice_stamp_finish else R.string.voice_stamp_hold),
                                     color = MaterialTheme.colorScheme.onPrimary,
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Medium
@@ -109,6 +103,30 @@ class VoiceStampActivity : ComponentActivity() {
                             Text(status, color = MaterialTheme.colorScheme.secondary, fontSize = 14.sp)
                         }
                     }
+                }
+                if (showTranscriptReview) {
+                    AlertDialog(
+                        onDismissRequest = { retryVoiceCapture() },
+                        title = { Text("Check the reminder") },
+                        text = {
+                            OutlinedTextField(
+                                value = transcript,
+                                onValueChange = { transcript = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                minLines = 2,
+                                maxLines = 5,
+                                label = { Text("Recognized words") }
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { saveVoiceReminder() }, enabled = transcript.isNotBlank()) {
+                                Text("Add reminder")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { retryVoiceCapture() }) { Text("Try again") }
+                        }
+                    )
                 }
             }
         }
@@ -133,11 +151,14 @@ class VoiceStampActivity : ComponentActivity() {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+                    }
                 }
                 startListening(intent)
             }
             listening = true
-            status = getString(R.string.voice_stamp_listening)
+            status = getString(R.string.voice_stamp_starting)
         } catch (_: Exception) {
             listening = false
             status = getString(R.string.voice_stamp_error)
@@ -152,7 +173,7 @@ class VoiceStampActivity : ComponentActivity() {
     }
 
     private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) { }
+        override fun onReadyForSpeech(params: Bundle?) { status = getString(R.string.voice_stamp_listening) }
         override fun onBeginningOfSpeech() { }
         override fun onRmsChanged(rmsdB: Float) { }
         override fun onBufferReceived(buffer: ByteArray?) { }
@@ -170,21 +191,36 @@ class VoiceStampActivity : ComponentActivity() {
         override fun onResults(results: Bundle?) {
             listening = false
             val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-            val reminder = VoiceReminderFormatter.compact(spoken)
-            if (reminder.isBlank()) {
+            transcript = VoiceReminderFormatter.compact(spoken)
+            if (transcript.isBlank()) {
                 status = getString(R.string.voice_stamp_try_again)
+                recognizer?.destroy()
+                recognizer = null
                 return
             }
-            status = getString(R.string.voice_stamp_saving)
-            lifecycleScope.launch {
-                val added = runCatching { ReminderCapture.add(this@VoiceStampActivity, reminder) }.getOrDefault(false)
-                status = getString(if (added) R.string.voice_stamp_added else R.string.voice_stamp_duplicate)
-                if (added) Toast.makeText(this@VoiceStampActivity, R.string.voice_stamp_added, Toast.LENGTH_SHORT).show()
-                delay(900)
-                if (added) finish()
-            }
+            status = getString(R.string.voice_stamp_review)
+            showTranscriptReview = true
             recognizer?.destroy()
             recognizer = null
+        }
+    }
+
+    private fun retryVoiceCapture() {
+        showTranscriptReview = false
+        status = getString(R.string.voice_stamp_hold)
+    }
+
+    private fun saveVoiceReminder() {
+        val reminder = transcript.trim()
+        if (reminder.isBlank()) return
+        showTranscriptReview = false
+        status = getString(R.string.voice_stamp_saving)
+        lifecycleScope.launch {
+            val added = runCatching { ReminderCapture.add(this@VoiceStampActivity, reminder) }.getOrDefault(false)
+            status = getString(if (added) R.string.voice_stamp_added else R.string.voice_stamp_duplicate)
+            if (added) Toast.makeText(this@VoiceStampActivity, R.string.voice_stamp_added, Toast.LENGTH_SHORT).show()
+            delay(900)
+            if (added) finish()
         }
     }
 
@@ -210,6 +246,6 @@ object VoiceReminderFormatter {
             changed = prefix != null
             if (prefix != null) cleaned = cleaned.drop(prefix.length).trim()
         } while (changed)
-        return cleaned.split(Regex("\\s+")).filter(String::isNotBlank).take(4).joinToString(" ")
+        return cleaned.split(Regex("\\s+")).filter(String::isNotBlank).joinToString(" ")
     }
 }
