@@ -82,6 +82,8 @@ class VoiceStampActivity : ComponentActivity() {
                             Text(stringResource(R.string.voice_stamp_title), color = ink, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(10.dp))
                             Text(stringResource(R.string.voice_stamp_instruction), color = MaterialTheme.colorScheme.secondary, fontSize = 17.sp, lineHeight = 24.sp)
+                            Spacer(Modifier.height(12.dp))
+                            Text(stringResource(R.string.voice_stamp_privacy), color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp, lineHeight = 19.sp)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                             Box(
@@ -138,19 +140,22 @@ class VoiceStampActivity : ComponentActivity() {
             permissionRequest.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-            status = getString(R.string.voice_stamp_offline_unavailable)
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            status = getString(R.string.voice_stamp_recognition_unavailable)
             return
         }
         try {
             recognizer?.destroy()
-            recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this).apply {
+            // Use Android's selected system recognition service (Google on the tested Realme).
+            // Unlike the on-device-only API, this can use its online model when available.
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
                 setRecognitionListener(listener)
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
                     }

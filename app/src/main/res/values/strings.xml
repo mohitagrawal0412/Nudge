@@ -22,12 +22,13 @@
     <string name="voice_stamp_saved">Added to your wallpaper</string>
     <string name="voice_stamp_no_audio">Microphone permission is needed for voice capture.</string>
     <string name="voice_stamp_permission_granted">Microphone ready. Say your reminder now.</string>
-    <string name="voice_stamp_offline_unavailable">On-device speech recognition is not available on this phone.</string>
+    <string name="voice_stamp_recognition_unavailable">Speech recognition is not available on this phone.</string>
     <string name="voice_stamp_try_again">Could not catch that. Hold the button to try again.</string>
     <string name="voice_stamp_added">Voice reminder added</string>
     <string name="voice_stamp_duplicate">That reminder is already on your list.</string>
     <string name="voice_stamp_error">Voice capture could not start.</string>
-    <string name="voice_stamp_not_supported">Voice capture requires Android 12 or newer with on-device speech recognition.</string>
+    <string name="voice_stamp_not_supported">Voice capture requires an Android speech recognition service.</string>
+    <string name="voice_stamp_privacy">Voice uses your phone’s selected speech recognition service. That service may send audio online for recognition.</string>
     <string name="quick_capture_section">Quick capture</string>
     <string name="quick_capture_instructions">Add the Nudge tile from Quick Settings to capture reminders from the notification shade.</string>
     <string name="voice_shortcut_settings">Add voice shortcut</string>

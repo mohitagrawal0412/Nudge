@@ -15,7 +15,7 @@ The project uses Android SDK 36 and Android Studio's JDK 17. Open it in Android 
 - Capture, edit, complete, undo completion, and swipe left to delete reminders.
 - Completed reminders remain in **Completed** history, sorted newest first, with actions to reopen or delete them.
 - **Quick Settings capture:** add the Nudge tile to Quick Settings; tapping it opens a one-line capture dialog and saves directly to the reminder list.
-- **Voice stamp shortcut:** pin the Voice stamp shortcut from Settings. Tap Start, wait for Listening, speak the full reminder, and tap Finish. Review and edit the transcript before adding it. It requires microphone permission and Android 12+ on-device speech recognition; voice capture stays unavailable when the device has no on-device recognizer.
+- **Voice stamp shortcut:** pin the Voice stamp shortcut from Settings. Tap Start, wait for Listening, speak the full reminder, and tap Finish. Review and edit the transcript before adding it. It requires microphone permission and an Android speech recognition service. Nudge uses the system-selected recognizer (Google on many devices); that service may send audio online. Nudge itself does not have the `INTERNET` permission.
 - Active reminders persist in Room. Dark appearance is stored in DataStore.
 - The Glance widget reads the same Room database, shows up to four reminders plus an overflow count, opens the app when tapped, and lets the user complete an item from the widget.
 - An empty widget draws no reminder rows so the launcher wallpaper remains visible.
