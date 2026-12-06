@@ -16,6 +16,8 @@ import app.nudge.NudgeApplication
 import app.nudge.R
 import app.nudge.data.Reminder
 import app.nudge.data.ReminderRepository
+import app.nudge.widget.NudgeWidgetUpdater
+import app.nudge.wallpaper.ReminderWallpaperUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,31 +27,37 @@ import kotlinx.coroutines.launch
 object ReminderNotifications {
     private const val CHANNEL_ID = "due_reminders"
     private const val EXTRA_REMINDER_ID = "reminder_id"
+    private const val EXTRA_ALARM_TYPE = "alarm_type"
+    private const val TYPE_DUE = "due"
+    private const val TYPE_ACTIVATE = "activate"
 
     fun schedule(context: Context, reminder: Reminder) {
-        val dueAt = reminder.dueAt ?: return
-        if (reminder.completedAt != null || dueAt <= System.currentTimeMillis()) return
-        createChannel(context)
+        if (reminder.completedAt != null || reminder.deletedAt != null) return
         val alarm = context.getSystemService(AlarmManager::class.java) ?: return
-        alarm.setAndAllowWhileIdle(
-            AlarmManager.RTC_WAKEUP,
-            dueAt,
-            alarmPendingIntent(context, reminder.id)
-        )
+        val now = System.currentTimeMillis()
+        reminder.dueAt?.takeIf { it > now }?.let { dueAt ->
+            createChannel(context)
+            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, dueAt, alarmPendingIntent(context, reminder.id, TYPE_DUE))
+        }
+        reminder.scheduledAt?.takeIf { it > now }?.let { scheduledAt ->
+            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, scheduledAt, alarmPendingIntent(context, reminder.id, TYPE_ACTIVATE))
+        }
     }
 
     fun cancel(context: Context, reminderId: String) {
         val alarm = context.getSystemService(AlarmManager::class.java) ?: return
-        alarm.cancel(alarmPendingIntent(context, reminderId))
+        alarm.cancel(alarmPendingIntent(context, reminderId, TYPE_DUE))
+        alarm.cancel(alarmPendingIntent(context, reminderId, TYPE_ACTIVATE))
     }
 
-    private fun alarmPendingIntent(context: Context, reminderId: String): PendingIntent {
+    private fun alarmPendingIntent(context: Context, reminderId: String, type: String): PendingIntent {
         val intent = Intent(context, ReminderAlarmReceiver::class.java)
-            .setData(android.net.Uri.parse("nudge://reminder/$reminderId"))
+            .setData(android.net.Uri.parse("nudge://$type/$reminderId"))
             .putExtra(EXTRA_REMINDER_ID, reminderId)
+            .putExtra(EXTRA_ALARM_TYPE, type)
         return PendingIntent.getBroadcast(
             context,
-            reminderId.hashCode(),
+            31 * reminderId.hashCode() + type.hashCode(),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -93,15 +101,22 @@ object ReminderNotifications {
 class ReminderAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val reminderId = intent.getStringExtra("reminder_id") ?: return
+        val alarmType = intent.getStringExtra("alarm_type") ?: return
         val pendingResult = goAsync()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope.launch {
             try {
                 val app = context.applicationContext as NudgeApplication
                 val dao = app.database.reminderDao()
-                val reminder = dao.scheduledSnapshot().firstOrNull { it.id == reminderId } ?: return@launch
-                if (reminder.dueAt?.let { it <= System.currentTimeMillis() } == true && reminder.completedAt == null) {
-                    ReminderNotifications.show(context, reminder)
+                val reminder = dao.findById(reminderId) ?: return@launch
+                if (reminder.completedAt != null || reminder.deletedAt != null) return@launch
+                val now = System.currentTimeMillis()
+                when (alarmType) {
+                    "due" -> if (reminder.dueAt?.let { it <= now } == true) ReminderNotifications.show(context, reminder)
+                    "activate" -> if (dao.activateSchedule(reminderId, now) > 0) {
+                        NudgeWidgetUpdater.refresh(context)
+                        runCatching { ReminderWallpaperUpdater.refreshIfEnabled(context) }
+                    }
                 }
             } finally {
                 pendingResult.finish()
@@ -120,7 +135,10 @@ class ReminderBootReceiver : BroadcastReceiver() {
             try {
                 val app = context.applicationContext as NudgeApplication
                 val repository = ReminderRepository(app.database.reminderDao(), app)
-                repository.scheduledReminders().filter { it.completedAt == null }.forEach { ReminderNotifications.schedule(context, it) }
+                repository.activateExpiredSchedules()
+                repository.scheduledReminders().forEach { ReminderNotifications.schedule(context, it) }
+                NudgeWidgetUpdater.refresh(context)
+                runCatching { ReminderWallpaperUpdater.refreshIfEnabled(context) }
             } finally {
                 pendingResult.finish()
                 scope.cancel()
