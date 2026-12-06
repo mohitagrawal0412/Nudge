@@ -13,6 +13,7 @@ import android.net.Uri
 import app.nudge.NudgeApplication
 import app.nudge.data.Reminder
 import app.nudge.data.ReminderRepository
+import app.nudge.data.WallpaperStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -47,7 +48,8 @@ object ReminderWallpaperUpdater {
             return
         }
         val dark = repository.darkTheme.first()
-        withContext(Dispatchers.IO) { apply(app, reminders, dark) }
+        val style = repository.wallpaperStyle.first()
+        withContext(Dispatchers.IO) { apply(app, reminders, dark, style) }
         repository.setWallpaperApplied(true)
     }
 
@@ -169,7 +171,7 @@ object ReminderWallpaperUpdater {
         }
     }
 
-    private fun apply(context: Context, reminders: List<Reminder>, dark: Boolean) {
+    private fun apply(context: Context, reminders: List<Reminder>, dark: Boolean, style: WallpaperStyle) {
         val manager = WallpaperManager.getInstance(context)
         val metrics = context.resources.displayMetrics
         // A multi-screen wallpaper lets launchers pan it as the user changes home pages.
@@ -178,7 +180,7 @@ object ReminderWallpaperUpdater {
         val height = metrics.heightPixels.coerceAtLeast(1)
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         try {
-            drawWallpaper(Canvas(bitmap), width, height, reminders, dark)
+            drawWallpaper(Canvas(bitmap), width, height, reminders, dark, style)
             manager.setBitmap(
                 bitmap,
                 Rect(0, 0, width, height),
@@ -190,8 +192,8 @@ object ReminderWallpaperUpdater {
         }
     }
 
-    private fun drawWallpaper(canvas: Canvas, width: Int, height: Int, reminders: List<Reminder>, dark: Boolean) {
-        val colors = if (dark) {
+    private fun drawWallpaper(canvas: Canvas, width: Int, height: Int, reminders: List<Reminder>, dark: Boolean, style: WallpaperStyle) {
+        val colors = if (style.background == "DARK" || (style.background == "AUTO" && dark)) {
             WallpaperColors(
                 background = 0xFF171A17.toInt(),
                 card = 0xFF252A25.toInt(),
@@ -199,6 +201,10 @@ object ReminderWallpaperUpdater {
                 muted = 0xFFB0B9AC.toInt(),
                 accent = 0xFFB6C5AA.toInt()
             )
+        } else if (style.background == "GREEN") {
+            WallpaperColors(0xFFE9EFE6.toInt(), 0xFFF8FBF5.toInt(), 0xFF283329.toInt(), 0xFF657468.toInt(), 0xFF536B55.toInt())
+        } else if (style.background == "PAPER") {
+            WallpaperColors(0xFFF4EBDD.toInt(), 0xFFFFF9F0.toInt(), 0xFF352E27.toInt(), 0xFF81766A.toInt(), 0xFF8A6847.toInt())
         } else {
             WallpaperColors(
                 background = 0xFFF4F3EE.toInt(),
@@ -208,13 +214,20 @@ object ReminderWallpaperUpdater {
                 accent = 0xFF64745D.toInt()
             )
         }
+        val styledInk = when (style.textColor) {
+            "DARK" -> 0xFF22231F.toInt()
+            "LIGHT" -> 0xFFF9F8F2.toInt()
+            "ACCENT" -> colors.accent
+            else -> colors.ink
+        }
+        val styledColors = colors.copy(ink = styledInk)
         canvas.drawColor(colors.background)
-        drawPage(canvas, width.toFloat(), height, reminders, colors)
+        drawPage(canvas, width.toFloat(), height, reminders, styledColors, style)
     }
 
     private data class WallpaperColors(val background: Int, val card: Int, val ink: Int, val muted: Int, val accent: Int)
 
-    private fun drawPage(canvas: Canvas, viewportWidth: Float, height: Int, reminders: List<Reminder>, colors: WallpaperColors) {
+    private fun drawPage(canvas: Canvas, viewportWidth: Float, height: Int, reminders: List<Reminder>, colors: WallpaperColors, style: WallpaperStyle) {
         val scale = viewportWidth / 440f
         val left = viewportWidth * 0.10f
         val contentWidth = viewportWidth * 0.80f
@@ -222,9 +235,20 @@ object ReminderWallpaperUpdater {
         brandPaint.letterSpacing = 0.18f
         canvas.drawText("N U D G E", left, height * 0.245f, brandPaint)
 
-        val headingPaint = paint(colors.ink, 32f * scale, Typeface.create("sans-serif-medium", Typeface.NORMAL))
+        val headingPaint = paint(colors.ink, 32f * scale * style.fontScale, Typeface.create("sans-serif-medium", Typeface.NORMAL))
+        val textAlign = when (style.alignment) {
+            "CENTER" -> Paint.Align.CENTER
+            "RIGHT" -> Paint.Align.RIGHT
+            else -> Paint.Align.LEFT
+        }
+        headingPaint.textAlign = textAlign
         val headingBaseline = height * 0.302f
-        canvas.drawText("Remember", left, headingBaseline, headingPaint)
+        val alignedX = when (textAlign) {
+            Paint.Align.CENTER -> left + contentWidth / 2f
+            Paint.Align.RIGHT -> left + contentWidth
+            else -> left
+        }
+        canvas.drawText("Remember", alignedX, headingBaseline, headingPaint)
 
         val countText = "${reminders.size} ${if (reminders.size == 1) "NUDGE" else "NUDGES"}"
         val countPaint = paint(colors.accent, 10f * scale, Typeface.create("sans-serif-medium", Typeface.NORMAL))
@@ -250,7 +274,8 @@ object ReminderWallpaperUpdater {
         labelPaint.letterSpacing = 0.08f
         canvas.drawText("YOUR LIST", left, height * 0.337f, labelPaint)
 
-        val bodyPaint = paint(colors.ink, 16f * scale, Typeface.create("sans-serif", Typeface.NORMAL))
+        val bodyPaint = paint(colors.ink, 16f * scale * style.fontScale, Typeface.create("sans-serif", Typeface.NORMAL))
+        bodyPaint.textAlign = textAlign
         val lineHeight = 22f * scale
         val horizontalPadding = 17f * scale
         val verticalPadding = 14f * scale
@@ -261,7 +286,7 @@ object ReminderWallpaperUpdater {
         val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.card }
         val checkboxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = colors.accent
-            style = Paint.Style.STROKE
+            this.style = Paint.Style.STROKE
             strokeWidth = 1.4f * scale
         }
         val cardTop = height * 0.36f
@@ -269,21 +294,32 @@ object ReminderWallpaperUpdater {
         var top = cardTop
 
         reminders.take(5).forEach { reminder ->
-            val lines = wrap(reminder.text, bodyPaint, textWidth, 2)
-            val textBlockHeight = max(lineHeight, lines.size * lineHeight)
+            val important = reminder.important
+            val itemPaint = if (important) paint(colors.ink, 16f * scale * style.fontScale, Typeface.create("sans-serif-medium", Typeface.NORMAL)).apply { this.textAlign = textAlign } else bodyPaint
+            val itemLines = wrap(reminder.text, itemPaint, textWidth, 2)
+            val textBlockHeight = max(lineHeight, itemLines.size * lineHeight)
             val cardHeight = textBlockHeight + verticalPadding * 2f
             val cardRect = RectF(left, top, left + contentWidth, top + cardHeight)
             val cornerRadius = 15f * scale
             canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, cardPaint)
+            if (important) {
+                val priorityPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.accent }
+                canvas.drawRoundRect(RectF(left, top, left + 4f * scale, top + cardHeight), cornerRadius, cornerRadius, priorityPaint)
+            }
 
             val checkboxLeft = left + horizontalPadding
             val checkboxTop = top + (cardHeight - checkboxSize) / 2f
             val checkboxRect = RectF(checkboxLeft, checkboxTop, checkboxLeft + checkboxSize, checkboxTop + checkboxSize)
             canvas.drawRoundRect(checkboxRect, 4f * scale, 4f * scale, checkboxPaint)
 
-            val firstBaseline = top + (cardHeight - textBlockHeight) / 2f - bodyPaint.ascent()
-            lines.forEachIndexed { lineIndex, line ->
-                canvas.drawText(line, textLeft, firstBaseline + lineIndex * lineHeight, bodyPaint)
+            val firstBaseline = top + (cardHeight - textBlockHeight) / 2f - itemPaint.ascent()
+            val taskTextX = when (textAlign) {
+                Paint.Align.CENTER -> left + contentWidth / 2f
+                Paint.Align.RIGHT -> left + contentWidth - horizontalPadding
+                else -> textLeft
+            }
+            itemLines.forEachIndexed { lineIndex, line ->
+                canvas.drawText(line, taskTextX, firstBaseline + lineIndex * lineHeight, itemPaint)
             }
             top += cardHeight + cardGap
         }

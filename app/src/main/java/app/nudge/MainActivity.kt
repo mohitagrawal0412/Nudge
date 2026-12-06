@@ -1,7 +1,23 @@
 package app.nudge
 
 import android.app.Activity
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.content.Intent
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.view.textservice.SentenceSuggestionsInfo
+import android.view.textservice.SpellCheckerSession
+import android.view.textservice.SuggestionsInfo
+import android.view.textservice.TextInfo
+import android.view.textservice.TextServicesManager
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -13,6 +29,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,6 +44,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -42,9 +62,11 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -78,13 +100,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.content.ContextCompat
 import app.nudge.data.Reminder
-import app.nudge.capture.QuickCaptureTileService
+import app.nudge.data.WallpaperStyle
 import app.nudge.ui.NudgeViewModel
 import app.nudge.wallpaper.ReminderWallpaperUpdater
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
+import java.util.Calendar
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -127,6 +151,7 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
     val reminders by model.reminders.collectAsState()
     val completedReminders by model.completedReminders.collectAsState()
     val wallpaperEnabled by model.wallpaperEnabled.collectAsState()
+    val wallpaperStyle by model.wallpaperStyle.collectAsState()
     val palette = NudgePalette(
         background = MaterialTheme.colorScheme.background,
         surface = MaterialTheme.colorScheme.surface,
@@ -137,16 +162,101 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
         accent = MaterialTheme.colorScheme.primary
     )
     var input by remember { mutableStateOf("") }
+    var voiceListening by remember { mutableStateOf(false) }
+    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    var spellCheckerSession by remember { mutableStateOf<SpellCheckerSession?>(null) }
     var editing by remember { mutableStateOf<Reminder?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
     var wallpaperConfirmationOpen by remember { mutableStateOf(false) }
+    var wallpaperCustomizationOpen by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
+    val startVoiceCapture = {
+        if (!SpeechRecognizer.isRecognitionAvailable(view.context)) {
+            scope.launch { snackbar.showSnackbar("Speech recognition is not available on this phone.") }
+        } else {
+            runCatching {
+                speechRecognizer?.cancel()
+                speechRecognizer?.destroy()
+                SpeechRecognizer.createSpeechRecognizer(view.context).also { recognizer ->
+                    speechRecognizer = recognizer
+                    recognizer.setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) { voiceListening = true }
+                        override fun onBeginningOfSpeech() { voiceListening = true }
+                        override fun onRmsChanged(rmsdB: Float) = Unit
+                        override fun onBufferReceived(buffer: ByteArray?) = Unit
+                        override fun onEndOfSpeech() = Unit
+                        override fun onPartialResults(partialResults: Bundle?) = Unit
+                        override fun onEvent(eventType: Int, params: Bundle?) = Unit
+
+                        override fun onResults(results: Bundle?) {
+                            voiceListening = false
+                            val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                            val cleaned = VoiceReminderFormatter.compact(spoken)
+                            if (cleaned.isBlank()) {
+                                scope.launch { snackbar.showSnackbar("Could not catch that. Tap Speak and try again.") }
+                            } else {
+                                input = cleaned
+                                scope.launch { snackbar.showSnackbar("Voice text ready. Review it, then tap Add.") }
+                                spellCheckerSession?.close()
+                                spellCheckerSession = checkVoiceSpelling(view.context, cleaned) { corrected ->
+                                    if (input == cleaned) input = corrected
+                                }
+                            }
+                            speechRecognizer?.destroy()
+                            speechRecognizer = null
+                        }
+
+                        override fun onError(error: Int) {
+                            voiceListening = false
+                            speechRecognizer?.destroy()
+                            speechRecognizer = null
+                            if (error != SpeechRecognizer.ERROR_CLIENT) {
+                                scope.launch { snackbar.showSnackbar("Could not catch that. Tap Speak and try again.") }
+                            }
+                        }
+                    })
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+                        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+                        }
+                    }
+                    voiceListening = true
+                    recognizer.startListening(intent)
+                }
+            }.onFailure {
+                voiceListening = false
+                speechRecognizer?.destroy()
+                speechRecognizer = null
+                scope.launch { snackbar.showSnackbar("Voice capture could not start. Try again.") }
+            }
+        }
+    }
+    val voicePermissionRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startVoiceCapture()
+        else scope.launch { snackbar.showSnackbar("Allow microphone access in Android settings to speak a reminder.") }
+    }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) scope.launch { snackbar.showSnackbar("Reminder saved. Allow notifications in Android settings to receive due-time alerts.") }
+    }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
-    val view = LocalView.current
     var hasRestoreWallpaper by remember(view) { mutableStateOf(ReminderWallpaperUpdater.hasRestoreWallpaper(view.context)) }
+    DisposableEffect(view) {
+        onDispose {
+            runCatching { speechRecognizer?.cancel(); speechRecognizer?.destroy() }
+            speechRecognizer = null
+            runCatching { spellCheckerSession?.close() }
+            spellCheckerSession = null
+        }
+    }
     val restoreWallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
             val saved = ReminderWallpaperUpdater.saveRestoreWallpaper(view.context, uri)
@@ -225,6 +335,9 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
             }
             Spacer(Modifier.height(4.dp))
             Text("Keep the little things close.", style = MaterialTheme.typography.bodyLarge, color = palette.muted)
+            if (reminders.isNotEmpty()) {
+                Text("Tap a task to edit it, mark it important, or set a reminder time.", style = MaterialTheme.typography.bodySmall, color = palette.muted, modifier = Modifier.padding(top = 5.dp))
+            }
             if (completedReminders.isNotEmpty()) {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 18.dp).clip(RoundedCornerShape(15.dp))
@@ -303,11 +416,28 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
                     keyboardActions = KeyboardActions(onDone = { submitReminder(input, model, { input = ""; keyboard?.hide(); focus.clearFocus() }, snackbar, scope) }),
                     decorationBox = { inner ->
                         Box(Modifier.fillMaxWidth().heightIn(min = 50.dp), contentAlignment = Alignment.CenterStart) {
-                            if (input.isBlank()) Text("Remember to…", color = palette.muted, fontSize = 16.sp)
+                            if (input.isBlank()) Text("Type or tap Speak…", color = palette.muted, fontSize = 16.sp)
                             inner()
                         }
                     }
                 )
+                Box(
+                    Modifier.padding(end = 4.dp).size(46.dp).clip(RoundedCornerShape(16.dp))
+                        .background(if (voiceListening) palette.accent.copy(alpha = 0.16f) else palette.softSurface)
+                        .clickable {
+                            if (voiceListening) {
+                                runCatching { speechRecognizer?.stopListening() }
+                            } else if (ContextCompat.checkSelfPermission(view.context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                startVoiceCapture()
+                            } else {
+                                voicePermissionRequest.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                        .semantics { contentDescription = if (voiceListening) "Stop voice capture" else "Speak a reminder" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(if (voiceListening) "Stop" else "Speak", color = palette.accent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
                 IconButton(
                     onClick = { submitReminder(input, model, { input = ""; keyboard?.hide(); focus.clearFocus() }, snackbar, scope) },
                     enabled = input.isNotBlank(),
@@ -319,9 +449,16 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
         }
     }
 
-    if (editing != null) EditReminderDialog(editing!!, palette, onDismiss = { editing = null }) { text ->
+    if (editing != null) EditReminderDialog(editing!!, palette, onDismiss = { editing = null }) { text, important, dueAt ->
         val target = editing!!
-        model.edit(target, text) { saved -> if (saved) editing = null else scope.launch { snackbar.showSnackbar("An active reminder already has that text") } }
+        model.edit(target, text, important, dueAt) { saved ->
+            if (saved) {
+                editing = null
+                if (dueAt != null && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(view.context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            } else scope.launch { snackbar.showSnackbar("An active reminder already has that text") }
+        }
     }
     if (historyOpen) CompletedHistoryDialog(
         reminders = completedReminders,
@@ -341,15 +478,6 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
                     Text("Quick capture", color = palette.ink)
                     Spacer(Modifier.height(4.dp))
                     Text(stringResource(R.string.quick_capture_instructions), style = MaterialTheme.typography.bodySmall, color = palette.muted)
-                    TextButton(onClick = {
-                        val pinned = QuickCaptureTileService.pinVoiceShortcut(view.context)
-                        scope.launch {
-                            snackbar.showSnackbar(
-                                if (pinned) view.context.getString(R.string.voice_shortcut_added)
-                                else view.context.getString(R.string.voice_shortcut_unavailable)
-                            )
-                        }
-                    }) { Text(stringResource(R.string.voice_shortcut_settings), color = palette.accent) }
                 }
                 androidx.compose.material3.HorizontalDivider(color = palette.line)
                 Column {
@@ -375,12 +503,22 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
                     Spacer(Modifier.height(6.dp))
                     Text("This does not change the lock screen.", style = MaterialTheme.typography.bodySmall, color = palette.muted)
                 }
+                androidx.compose.material3.HorizontalDivider(color = palette.line)
+                TextButton(onClick = { settingsOpen = false; wallpaperCustomizationOpen = true }) {
+                    Text("Customize reminder wallpaper", color = palette.accent)
+                }
             }
         },
         confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("Done") } },
         containerColor = palette.background,
         titleContentColor = palette.ink,
         textContentColor = palette.ink
+    )
+    if (wallpaperCustomizationOpen) WallpaperCustomizationDialog(
+        style = wallpaperStyle,
+        palette = palette,
+        onDismiss = { wallpaperCustomizationOpen = false },
+        onSave = { model.setWallpaperStyle(it); wallpaperCustomizationOpen = false }
     )
     if (wallpaperConfirmationOpen) AlertDialog(
         onDismissRequest = { wallpaperConfirmationOpen = false },
@@ -460,14 +598,33 @@ private fun ReminderRow(reminder: Reminder, palette: NudgePalette, onComplete: (
             Box(Modifier.padding(start = 12.dp).size(42.dp).semantics { contentDescription = "Complete ${reminder.text}" }.toggleable(value = false, role = Role.Checkbox, onValueChange = { onComplete() }), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(22.dp).clip(RoundedCornerShape(7.dp)).border(1.5.dp, palette.muted.copy(alpha = .65f), RoundedCornerShape(7.dp)))
             }
-            Text(
-                reminder.text,
-                modifier = Modifier.weight(1f).clickable(onClick = onEdit).padding(horizontal = 12.dp, vertical = 17.dp),
-                color = palette.ink,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column(
+                modifier = Modifier.weight(1f).clickable(onClick = onEdit).padding(horizontal = 12.dp, vertical = 13.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    reminder.text,
+                    color = palette.ink,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (reminder.important) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val dueAt = reminder.dueAt
+                if (reminder.important || dueAt != null) {
+                    Text(
+                        buildString {
+                            if (reminder.important) append("IMPORTANT")
+                            if (reminder.important && dueAt != null) append("  ·  ")
+                            if (dueAt != null) append("Due ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(dueAt))}")
+                        },
+                        color = if (reminder.important) palette.accent else palette.muted,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
     }
 }
 
@@ -478,17 +635,130 @@ private fun submitReminder(text: String, model: NudgeViewModel, onAdded: () -> U
     }
 }
 
+private fun checkVoiceSpelling(
+    context: android.content.Context,
+    text: String,
+    onCorrected: (String) -> Unit
+): SpellCheckerSession? {
+    val manager = context.getSystemService(TextServicesManager::class.java) ?: return null
+    if (!manager.isSpellCheckerEnabled) return null
+    var session: SpellCheckerSession? = null
+    return runCatching {
+        session = manager.newSpellCheckerSession(
+            null,
+            java.util.Locale.getDefault(),
+            object : SpellCheckerSession.SpellCheckerSessionListener {
+                override fun onGetSuggestions(results: Array<SuggestionsInfo>) = Unit
+
+                override fun onGetSentenceSuggestions(results: Array<SentenceSuggestionsInfo>) {
+                    val corrected = VoiceReminderFormatter.applySpellingSuggestions(text, results)
+                    Handler(Looper.getMainLooper()).post {
+                        onCorrected(corrected)
+                        session?.close()
+                        session = null
+                    }
+                }
+            },
+            true
+        )
+        session?.getSentenceSuggestions(arrayOf(TextInfo(text)), 5)
+        session
+    }.getOrNull()
+}
+
 @Composable
-private fun EditReminderDialog(reminder: Reminder, palette: NudgePalette, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+private fun EditReminderDialog(reminder: Reminder, palette: NudgePalette, onDismiss: () -> Unit, onSave: (String, Boolean, Long?) -> Unit) {
     var text by remember(reminder.id) { mutableStateOf(reminder.text) }
+    var important by remember(reminder.id) { mutableStateOf(reminder.important) }
+    var dueAt by remember(reminder.id) { mutableStateOf(reminder.dueAt) }
+    var invalidDueTime by remember(reminder.id) { mutableStateOf(reminder.dueAt?.let { it <= System.currentTimeMillis() } ?: false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Edit reminder") },
-        text = { androidx.compose.material3.OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
-        confirmButton = { TextButton(onClick = { onSave(text.trim()) }, enabled = text.isNotBlank()) { Text("Save") } },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                androidx.compose.material3.OutlinedTextField(value = text, onValueChange = { text = it }, minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth())
+                SettingSwitch("Important", "Show this task more prominently.", important, { important = it })
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (dueAt == null) "No due reminder" else DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(dueAt!!)), color = palette.ink)
+                        Text("Notification may be delayed by Android battery saving.", style = MaterialTheme.typography.bodySmall, color = palette.muted)
+                    }
+                    TextButton(onClick = {
+                        val calendar = Calendar.getInstance().apply { dueAt?.let(::setTimeInMillis) }
+                        DatePickerDialog(context, { _, year, month, day ->
+                            val selected = Calendar.getInstance().apply {
+                                timeInMillis = dueAt ?: System.currentTimeMillis()
+                                set(Calendar.YEAR, year); set(Calendar.MONTH, month); set(Calendar.DAY_OF_MONTH, day)
+                                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                            }
+                            TimePickerDialog(context, { _, hour, minute ->
+                                selected.set(Calendar.HOUR_OF_DAY, hour); selected.set(Calendar.MINUTE, minute)
+                                if (selected.timeInMillis <= System.currentTimeMillis()) {
+                                    invalidDueTime = true
+                                } else {
+                                    dueAt = selected.timeInMillis
+                                    invalidDueTime = false
+                                }
+                            }, calendar.get(Calendar.HOUR_OF_DAY), calendar.get(Calendar.MINUTE), false).show()
+                        }, calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), calendar.get(Calendar.DAY_OF_MONTH)).apply {
+                            datePicker.minDate = System.currentTimeMillis()
+                        }.show()
+                    }) { Text(if (dueAt == null) "Set" else "Change") }
+                    if (dueAt != null) TextButton(onClick = { dueAt = null }) { Text("Clear") }
+                }
+                if (invalidDueTime) Text("Choose a time in the future.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(text.trim(), important, dueAt) }, enabled = text.isNotBlank() && !invalidDueTime) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         containerColor = palette.background,
         titleContentColor = palette.ink
     )
+}
+
+@Composable
+private fun WallpaperCustomizationDialog(style: WallpaperStyle, palette: NudgePalette, onDismiss: () -> Unit, onSave: (WallpaperStyle) -> Unit) {
+    var working by remember(style) { mutableStateOf(style) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Wallpaper style") },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Text size · ${((working.fontScale * 100).toInt())}%", color = palette.ink)
+                Slider(value = working.fontScale, onValueChange = { working = working.copy(fontScale = it) }, valueRange = 0.8f..1.5f)
+                StyleChoice("Alignment", listOf("LEFT", "CENTER", "RIGHT"), working.alignment) { working = working.copy(alignment = it) }
+                StyleChoice("Text color", listOf("AUTO", "DARK", "LIGHT", "ACCENT"), working.textColor) { working = working.copy(textColor = it) }
+                StyleChoice("Background", listOf("AUTO", "PAPER", "GREEN", "DARK"), working.background) { working = working.copy(background = it) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(working) }) { Text("Apply") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        containerColor = palette.background,
+        titleContentColor = palette.ink
+    )
+}
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun StyleChoice(title: String, options: List<String>, selected: String, onSelect: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge)
+        options.chunked(2).forEach { pair ->
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                pair.forEach { option ->
+                    Text(
+                        if (option == selected) "• $option" else option,
+                        modifier = Modifier.clip(RoundedCornerShape(13.dp))
+                            .background(if (option == selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable { onSelect(option) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+    }
 }
 

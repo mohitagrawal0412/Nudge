@@ -1,7 +1,6 @@
 package app.nudge.capture
 
 import android.app.AlertDialog
-import android.content.Intent
 import android.graphics.Typeface
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
@@ -13,7 +12,6 @@ import android.widget.EditText
 import android.widget.Toast
 import app.nudge.NudgeApplication
 import app.nudge.R
-import app.nudge.VoiceStampActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,22 +77,5 @@ class QuickCaptureTileService : TileService() {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { saveReminder() }
         }
         showDialog(dialog)
-    }
-
-    companion object {
-        fun pinVoiceShortcut(context: android.content.Context): Boolean {
-            val intent = Intent(context, VoiceStampActivity::class.java)
-                .setAction(Intent.ACTION_VIEW)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val manager = context.getSystemService(android.content.pm.ShortcutManager::class.java)
-            if (manager == null || !manager.isRequestPinShortcutSupported) return false
-            val shortcut = android.content.pm.ShortcutInfo.Builder(context, "voice_stamp")
-                .setShortLabel(context.getString(R.string.voice_shortcut_short))
-                .setLongLabel(context.getString(R.string.voice_shortcut_long))
-                .setIcon(android.graphics.drawable.Icon.createWithResource(context, R.mipmap.ic_launcher))
-                .setIntent(intent)
-                .build()
-            return manager.requestPinShortcut(shortcut, null)
-        }
     }
 }

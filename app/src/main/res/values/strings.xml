@@ -1,7 +1,5 @@
 <resources>
     <string name="widget_description">Your active Nudge reminders</string>
-    <string name="voice_shortcut_short">Voice stamp</string>
-    <string name="voice_shortcut_long">Hold to speak a reminder</string>
     <string name="quick_capture_tile">Nudge add</string>
     <string name="quick_capture_tile_description">Add a reminder quickly</string>
     <string name="quick_capture_title">Quick reminder</string>
@@ -11,27 +9,6 @@
     <string name="quick_capture_required">Enter a reminder</string>
     <string name="quick_capture_saved">Reminder added</string>
     <string name="quick_capture_failed">Could not add reminder</string>
-    <string name="voice_stamp_title">Voice stamp</string>
-    <string name="voice_stamp_instruction">Tap Start, wait for Listening, say the full reminder, then tap Finish. Check the words before adding.</string>
-    <string name="voice_stamp_hold">Tap to start speaking</string>
-    <string name="voice_stamp_finish">Tap to finish speaking</string>
-    <string name="voice_stamp_listening">Listening… say your full reminder.</string>
-    <string name="voice_stamp_starting">Starting speech recognition… wait for Listening before speaking.</string>
-    <string name="voice_stamp_review">Check the transcript and correct any words before adding.</string>
-    <string name="voice_stamp_saving">Saving reminder…</string>
-    <string name="voice_stamp_saved">Added to your wallpaper</string>
-    <string name="voice_stamp_no_audio">Microphone permission is needed for voice capture.</string>
-    <string name="voice_stamp_permission_granted">Microphone ready. Say your reminder now.</string>
-    <string name="voice_stamp_recognition_unavailable">Speech recognition is not available on this phone.</string>
-    <string name="voice_stamp_try_again">Could not catch that. Hold the button to try again.</string>
-    <string name="voice_stamp_added">Voice reminder added</string>
-    <string name="voice_stamp_duplicate">That reminder is already on your list.</string>
-    <string name="voice_stamp_error">Voice capture could not start.</string>
-    <string name="voice_stamp_not_supported">Voice capture requires an Android speech recognition service.</string>
-    <string name="voice_stamp_privacy">Voice uses your phone’s selected speech recognition service. That service may send audio online for recognition.</string>
     <string name="quick_capture_section">Quick capture</string>
     <string name="quick_capture_instructions">Add the Nudge tile from Quick Settings to capture reminders from the notification shade.</string>
-    <string name="voice_shortcut_settings">Add voice shortcut</string>
-    <string name="voice_shortcut_added">Choose “Voice stamp” from the launcher pin prompt.</string>
-    <string name="voice_shortcut_unavailable">This launcher cannot pin a shortcut.</string>
 </resources>
