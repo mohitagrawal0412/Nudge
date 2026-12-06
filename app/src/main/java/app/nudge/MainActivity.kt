@@ -47,6 +47,10 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -152,6 +156,8 @@ private fun darkColorScheme() = androidx.compose.material3.darkColorScheme(
 @Composable
 private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
     val reminders by model.reminders.collectAsState()
+    val scheduledReminders by model.scheduledReminders.collectAsState()
+    val deletedReminders by model.deletedReminders.collectAsState()
     val completedReminders by model.completedReminders.collectAsState()
     val wallpaperEnabled by model.wallpaperEnabled.collectAsState()
     val wallpaperStyle by model.wallpaperStyle.collectAsState()
@@ -169,8 +175,12 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
     var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     var spellCheckerSession by remember { mutableStateOf<SpellCheckerSession?>(null) }
     var editing by remember { mutableStateOf<Reminder?>(null) }
+    var creatingScheduled by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
+    var scheduledOpen by remember { mutableStateOf(false) }
+    var deletedOpen by remember { mutableStateOf(false) }
+    var clearDeletedConfirmation by remember { mutableStateOf(false) }
     var wallpaperConfirmationOpen by remember { mutableStateOf(false) }
     var wallpaperCustomizationOpen by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
@@ -290,6 +300,7 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
         }
     }
 
+    AnimatedVisibility(visible = true, enter = fadeIn(tween(260)) + slideInVertically(tween(260)) { it / 24 }) {
     Scaffold(
         containerColor = palette.background,
         contentWindowInsets = WindowInsets.statusBars.union(WindowInsets.ime).union(WindowInsets.navigationBars),
@@ -341,20 +352,11 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
             if (reminders.isNotEmpty()) {
                 Text("Tap a task to edit it, mark it important, or set a reminder time.", style = MaterialTheme.typography.bodySmall, color = palette.muted, modifier = Modifier.padding(top = 5.dp))
             }
-            if (completedReminders.isNotEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 18.dp).clip(RoundedCornerShape(15.dp))
-                        .background(palette.softSurface).clickable { historyOpen = true }
-                        .padding(horizontal = 15.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("✓", color = palette.accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text("Completed", color = palette.ink, style = MaterialTheme.typography.labelLarge)
-                        Text("${completedReminders.size}", color = palette.muted, style = MaterialTheme.typography.labelMedium)
-                    }
-                    Text("›", color = palette.muted, fontSize = 23.sp)
+            if (scheduledReminders.isNotEmpty() || completedReminders.isNotEmpty() || deletedReminders.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (scheduledReminders.isNotEmpty()) ListShortcut("◷", "Scheduled", scheduledReminders.size, palette, Modifier.weight(1f)) { scheduledOpen = true }
+                    if (completedReminders.isNotEmpty()) ListShortcut("✓", "Completed", completedReminders.size, palette, Modifier.weight(1f)) { historyOpen = true }
+                    if (deletedReminders.isNotEmpty()) ListShortcut("⌫", "Deleted", deletedReminders.size, palette, Modifier.weight(1f)) { deletedOpen = true }
                 }
             }
             Spacer(Modifier.height(22.dp))
@@ -395,7 +397,7 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
                                 model.delete(reminder.id)
                                 scope.launch {
                                     val result = snackbar.showSnackbar("Nudge deleted", "Undo", withDismissAction = true, duration = SnackbarDuration.Short)
-                                    if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) model.restore(reminder)
+                                    if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) model.restore(reminder.id)
                                 }
                             }
                         )
@@ -449,19 +451,32 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
                         .semantics { contentDescription = "Add reminder" }
                 ) { Text("↑", color = if (input.isNotBlank()) Color.White else palette.muted, fontSize = 23.sp, fontWeight = FontWeight.Medium) }
             }
+            if (input.isNotBlank()) {
+                TextButton(
+                    onClick = {
+                        creatingScheduled = true
+                        editing = Reminder("__new__", input.trim(), System.currentTimeMillis())
+                    },
+                    modifier = Modifier.align(Alignment.End).padding(bottom = 4.dp)
+                ) { Text("Schedule for later", color = palette.accent) }
+            }
         }
     }
+    }
 
-    if (editing != null) EditReminderDialog(editing!!, palette, onDismiss = { editing = null }) { text, important, dueAt ->
+    if (editing != null) EditReminderDialog(editing!!, palette, onDismiss = { editing = null; creatingScheduled = false }) { text, important, dueAt, scheduledAt ->
         val target = editing!!
-        model.edit(target, text, important, dueAt) { saved ->
+        val onSaved: (Boolean) -> Unit = { saved ->
             if (saved) {
                 editing = null
+                if (creatingScheduled) { input = ""; creatingScheduled = false }
                 if (dueAt != null && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(view.context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                     notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             } else scope.launch { snackbar.showSnackbar("An active reminder already has that text") }
         }
+        if (creatingScheduled) model.add(text, important, dueAt, scheduledAt, onSaved)
+        else model.edit(target, text, important, dueAt, scheduledAt, onSaved)
     }
     if (historyOpen) CompletedHistoryDialog(
         reminders = completedReminders,
@@ -469,6 +484,30 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
         onDismiss = { historyOpen = false },
         onReopen = { model.undo(it.id) },
         onDelete = { model.delete(it.id) }
+    )
+    if (scheduledOpen) ScheduledTasksDialog(
+        reminders = scheduledReminders,
+        palette = palette,
+        onDismiss = { scheduledOpen = false },
+        onEdit = { editing = it; scheduledOpen = false },
+        onShowNow = { model.showScheduledNow(it.id) }
+    )
+    if (deletedOpen) DeletedTasksDialog(
+        reminders = deletedReminders,
+        palette = palette,
+        onDismiss = { deletedOpen = false },
+        onRestore = { model.restore(it.id) },
+        onClear = { clearDeletedConfirmation = true }
+    )
+    if (clearDeletedConfirmation) AlertDialog(
+        onDismissRequest = { clearDeletedConfirmation = false },
+        title = { Text("Clear deleted items?") },
+        text = { Text("This permanently removes all items in Deleted.") },
+        confirmButton = { TextButton(onClick = { model.clearDeleted(); clearDeletedConfirmation = false; deletedOpen = false }) { Text("Clear all") } },
+        dismissButton = { TextButton(onClick = { clearDeletedConfirmation = false }) { Text("Cancel") } },
+        containerColor = palette.background,
+        titleContentColor = palette.ink,
+        textContentColor = palette.ink
     )
     if (settingsOpen) AlertDialog(
         onDismissRequest = { settingsOpen = false },
@@ -536,6 +575,78 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
 }
 
 @Composable
+private fun ListShortcut(label: String, title: String, count: Int, palette: NudgePalette, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.clip(RoundedCornerShape(14.dp)).background(palette.softSurface).clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(label, color = palette.accent, fontWeight = FontWeight.Bold)
+        Text(title, color = palette.ink, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Text(count.toString(), color = palette.muted, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+private fun ScheduledTasksDialog(
+    reminders: List<Reminder>, palette: NudgePalette, onDismiss: () -> Unit,
+    onEdit: (Reminder) -> Unit, onShowNow: (Reminder) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Scheduled") },
+        text = {
+            if (reminders.isEmpty()) Text("No scheduled items.", color = palette.muted)
+            else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
+                items(reminders, key = { it.id }) { reminder ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        Text(reminder.text, color = palette.ink, style = MaterialTheme.typography.bodyLarge)
+                        Text(reminder.scheduledAt?.let { "Shows ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it))}" } ?: "Scheduled", color = palette.muted, style = MaterialTheme.typography.bodySmall)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { onShowNow(reminder) }) { Text("Show now") }
+                            TextButton(onClick = { onEdit(reminder) }) { Text("Edit") }
+                        }
+                        androidx.compose.material3.HorizontalDivider(color = palette.line)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        containerColor = palette.background, titleContentColor = palette.ink, textContentColor = palette.ink
+    )
+}
+
+@Composable
+private fun DeletedTasksDialog(
+    reminders: List<Reminder>, palette: NudgePalette, onDismiss: () -> Unit,
+    onRestore: (Reminder) -> Unit, onClear: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Deleted") },
+        text = {
+            if (reminders.isEmpty()) Text("Deleted items will appear here.", color = palette.muted)
+            else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
+                items(reminders, key = { it.id }) { reminder ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        Text(reminder.text, color = palette.ink, style = MaterialTheme.typography.bodyLarge)
+                        Text(reminder.deletedAt?.let { "Deleted ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it))}" } ?: "Deleted", color = palette.muted, style = MaterialTheme.typography.bodySmall)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { onRestore(reminder) }) { Text("Restore") }
+                        }
+                        androidx.compose.material3.HorizontalDivider(color = palette.line)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = { if (reminders.isNotEmpty()) TextButton(onClick = onClear) { Text("Clear list") } },
+        containerColor = palette.background, titleContentColor = palette.ink, textContentColor = palette.ink
+    )
+}
+
+@Composable
 private fun CompletedHistoryDialog(
     reminders: List<Reminder>,
     palette: NudgePalette,
@@ -594,7 +705,13 @@ private fun ReminderRow(reminder: Reminder, palette: NudgePalette, onComplete: (
     Row(
             Modifier.fillMaxWidth().heightIn(min = 68.dp).clip(RoundedCornerShape(20.dp)).background(palette.surface)
                 .pointerInput(reminder.id) {
-                    detectHorizontalDragGestures(onHorizontalDrag = { _, delta -> drag += delta }, onDragEnd = { if (drag < -90f) onDelete(); drag = 0f })
+                detectHorizontalDragGestures(onHorizontalDrag = { _, delta -> drag += delta }, onDragEnd = {
+                    when {
+                        drag < -90f -> onDelete()
+                        drag > 90f -> onComplete()
+                    }
+                    drag = 0f
+                })
                 },
             verticalAlignment = Alignment.CenterVertically
     ) {
@@ -670,15 +787,17 @@ private fun checkVoiceSpelling(
 }
 
 @Composable
-private fun EditReminderDialog(reminder: Reminder, palette: NudgePalette, onDismiss: () -> Unit, onSave: (String, Boolean, Long?) -> Unit) {
+private fun EditReminderDialog(reminder: Reminder, palette: NudgePalette, onDismiss: () -> Unit, onSave: (String, Boolean, Long?, Long?) -> Unit) {
     var text by remember(reminder.id) { mutableStateOf(reminder.text) }
     var important by remember(reminder.id) { mutableStateOf(reminder.important) }
     var dueAt by remember(reminder.id) { mutableStateOf(reminder.dueAt) }
     var invalidDueTime by remember(reminder.id) { mutableStateOf(reminder.dueAt?.let { it <= System.currentTimeMillis() } ?: false) }
+    var scheduledAt by remember(reminder.id) { mutableStateOf(reminder.scheduledAt) }
+    var invalidScheduledTime by remember(reminder.id) { mutableStateOf(reminder.scheduledAt?.let { it <= System.currentTimeMillis() } ?: false) }
     val context = androidx.compose.ui.platform.LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit reminder") },
+        title = { Text(if (reminder.id == "__new__") "Schedule reminder" else "Edit reminder") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 androidx.compose.material3.OutlinedTextField(value = text, onValueChange = { text = it }, minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth())
@@ -712,9 +831,38 @@ private fun EditReminderDialog(reminder: Reminder, palette: NudgePalette, onDism
                     if (dueAt != null) TextButton(onClick = { dueAt = null }) { Text("Clear") }
                 }
                 if (invalidDueTime) Text("Choose a time in the future.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (scheduledAt == null) "Show on home screen now" else DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(scheduledAt!!)), color = palette.ink)
+                        Text("Hidden until this time. Battery saving may delay it slightly.", style = MaterialTheme.typography.bodySmall, color = palette.muted)
+                    }
+                    TextButton(onClick = {
+                        val calendar = Calendar.getInstance().apply { scheduledAt?.let(::setTimeInMillis) }
+                        DatePickerDialog(context, { _, year, month, day ->
+                            val selected = Calendar.getInstance().apply {
+                                timeInMillis = scheduledAt ?: System.currentTimeMillis()
+                                set(Calendar.YEAR, year); set(Calendar.MONTH, month); set(Calendar.DAY_OF_MONTH, day)
+                                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                            }
+                            TimePickerDialog(context, { _, hour, minute ->
+                                selected.set(Calendar.HOUR_OF_DAY, hour); selected.set(Calendar.MINUTE, minute)
+                                if (selected.timeInMillis <= System.currentTimeMillis()) {
+                                    invalidScheduledTime = true
+                                } else {
+                                    scheduledAt = selected.timeInMillis
+                                    invalidScheduledTime = false
+                                }
+                            }, calendar.get(Calendar.HOUR_OF_DAY), calendar.get(Calendar.MINUTE), false).show()
+                        }, calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), calendar.get(Calendar.DAY_OF_MONTH)).apply {
+                            datePicker.minDate = System.currentTimeMillis()
+                        }.show()
+                    }) { Text(if (scheduledAt == null) "Schedule" else "Change") }
+                    if (scheduledAt != null) TextButton(onClick = { scheduledAt = null; invalidScheduledTime = false }) { Text("Clear") }
+                }
+                if (invalidScheduledTime) Text("Choose a time in the future.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(text.trim(), important, dueAt) }, enabled = text.isNotBlank() && !invalidDueTime) { Text("Save") } },
+        confirmButton = { TextButton(onClick = { onSave(text.trim(), important, dueAt, scheduledAt) }, enabled = text.isNotBlank() && !invalidDueTime && !invalidScheduledTime) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         containerColor = palette.background,
         titleContentColor = palette.ink

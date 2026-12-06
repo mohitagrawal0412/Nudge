@@ -11,5 +11,7 @@ data class Reminder(
     val completedAt: Long? = null,
     val sortOrder: Int = 0,
     val important: Boolean = false,
-    val dueAt: Long? = null
+    val dueAt: Long? = null,
+    val scheduledAt: Long? = null,
+    val deletedAt: Long? = null
 )
