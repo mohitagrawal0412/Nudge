@@ -37,16 +37,18 @@ class NudgeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onAppResumed() = viewModelScope.launch { reconcileSchedules() }
+    fun onAppResumed() = viewModelScope.launch {
+        reconcileSchedules()
+        refreshSurfaces()
+    }
 
     suspend fun checkForElapsedSchedules() {
         if (repository.activateExpiredSchedules() > 0) refreshSurfaces()
     }
 
     private suspend fun reconcileSchedules() {
-        val activated = repository.activateExpiredSchedules()
+        repository.activateExpiredSchedules()
         repository.scheduledReminders().forEach { ReminderNotifications.schedule(getApplication(), it) }
-        if (activated > 0) refreshSurfaces()
     }
 
     fun add(text: String, important: Boolean = false, dueAt: Long? = null, scheduledAt: Long? = null, onResult: (Boolean) -> Unit) = viewModelScope.launch {
@@ -131,7 +133,12 @@ class NudgeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun refreshSurfaces() {
-        NudgeWidgetUpdater.refresh(getApplication())
+        try {
+            NudgeWidgetUpdater.refresh(getApplication())
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            _messages.tryEmit("Reminder saved, but the widget could not refresh.")
+        }
         try {
             ReminderWallpaperUpdater.refreshIfEnabled(getApplication())
         } catch (error: Exception) {

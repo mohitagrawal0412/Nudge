@@ -77,7 +77,7 @@ class CompleteReminderAction : ActionCallback {
         val id = parameters[NudgeWidget.ReminderIdKey] ?: return
         ReminderNotifications.cancel(context, id)
         ReminderDatabase.get(context).reminderDao().setCompleted(id, System.currentTimeMillis())
-        NudgeWidgetUpdater.refreshNow(context)
+        runCatching { NudgeWidgetUpdater.refreshNow(context) }
         ReminderWallpaperUpdater.refreshIfEnabled(context)
     }
 }

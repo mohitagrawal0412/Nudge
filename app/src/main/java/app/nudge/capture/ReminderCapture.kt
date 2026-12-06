@@ -14,7 +14,7 @@ object ReminderCapture {
         val repository = ReminderRepository(app.database.reminderDao(), app)
         val added = repository.add(text)
         if (added) {
-            NudgeWidgetUpdater.refresh(app)
+            runCatching { NudgeWidgetUpdater.refresh(app) }
             runCatching { ReminderWallpaperUpdater.refreshIfEnabled(app) }
         }
         added

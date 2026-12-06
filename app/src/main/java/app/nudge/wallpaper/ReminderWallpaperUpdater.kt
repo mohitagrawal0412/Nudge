@@ -16,6 +16,8 @@ import app.nudge.data.ReminderRepository
 import app.nudge.data.WallpaperStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -24,6 +26,7 @@ import kotlin.math.roundToInt
 
 object ReminderWallpaperUpdater {
     private const val RESTORE_WALLPAPER_FILE = "nudge_restore_home_wallpaper"
+    private val wallpaperUpdateMutex = Mutex()
 
     fun hasRestoreWallpaper(context: Context): Boolean = restoreWallpaperFile(context).isFile
 
@@ -32,19 +35,23 @@ object ReminderWallpaperUpdater {
         normalizeWallpaperImage(app, { app.contentResolver.openInputStream(uri) }, restoreWallpaperFile(app))
     }
 
-    suspend fun refreshIfEnabled(context: Context, clearWhenEmpty: Boolean = true) {
+    suspend fun refreshIfEnabled(context: Context, clearWhenEmpty: Boolean = true) = wallpaperUpdateMutex.withLock {
+        refreshIfEnabledLocked(context, clearWhenEmpty)
+    }
+
+    private suspend fun refreshIfEnabledLocked(context: Context, clearWhenEmpty: Boolean) {
         val app = context.applicationContext as NudgeApplication
         val repository = ReminderRepository(app.database.reminderDao(), app)
         if (!repository.wallpaperEnabled.first()) {
             // A saved restore image may have been stored as a multi-screen image
             // by an older build. Keep the user's wallpaper static even when Nudge's
             // automatic reminder wallpaper is currently disabled.
-            if (clearWhenEmpty && repository.active.first().isEmpty()) restoreIfApplied(context)
+            if (clearWhenEmpty && repository.active.first().isEmpty()) restoreIfAppliedLocked(context)
             return
         }
         val reminders = repository.active.first()
         if (reminders.isEmpty()) {
-            if (clearWhenEmpty) restoreIfApplied(context)
+            if (clearWhenEmpty) restoreIfAppliedLocked(context)
             return
         }
         val dark = repository.darkTheme.first()
@@ -53,7 +60,11 @@ object ReminderWallpaperUpdater {
         repository.setWallpaperApplied(true)
     }
 
-    suspend fun restoreIfApplied(context: Context, force: Boolean = false) {
+    suspend fun restoreIfApplied(context: Context, force: Boolean = false) = wallpaperUpdateMutex.withLock {
+        restoreIfAppliedLocked(context, force)
+    }
+
+    private suspend fun restoreIfAppliedLocked(context: Context, force: Boolean = false) {
         val app = context.applicationContext as NudgeApplication
         val repository = ReminderRepository(app.database.reminderDao(), app)
         val restoreImage = restoreWallpaperFile(app)
