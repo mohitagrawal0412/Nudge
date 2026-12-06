@@ -32,10 +32,21 @@ class NudgeViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            repository.activateExpiredSchedules()
-            repository.scheduledReminders().forEach { ReminderNotifications.schedule(getApplication(), it) }
+            reconcileSchedules()
             refreshSurfaces()
         }
+    }
+
+    fun onAppResumed() = viewModelScope.launch { reconcileSchedules() }
+
+    suspend fun checkForElapsedSchedules() {
+        if (repository.activateExpiredSchedules() > 0) refreshSurfaces()
+    }
+
+    private suspend fun reconcileSchedules() {
+        val activated = repository.activateExpiredSchedules()
+        repository.scheduledReminders().forEach { ReminderNotifications.schedule(getApplication(), it) }
+        if (activated > 0) refreshSurfaces()
     }
 
     fun add(text: String, important: Boolean = false, dueAt: Long? = null, scheduledAt: Long? = null, onResult: (Boolean) -> Unit) = viewModelScope.launch {

@@ -37,10 +37,28 @@ object ReminderNotifications {
         val now = System.currentTimeMillis()
         reminder.dueAt?.takeIf { it > now }?.let { dueAt ->
             createChannel(context)
-            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, dueAt, alarmPendingIntent(context, reminder.id, TYPE_DUE))
+            scheduleAlarm(alarm, dueAt, alarmPendingIntent(context, reminder.id, TYPE_DUE))
         }
         reminder.scheduledAt?.takeIf { it > now }?.let { scheduledAt ->
-            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, scheduledAt, alarmPendingIntent(context, reminder.id, TYPE_ACTIVATE))
+            scheduleAlarm(alarm, scheduledAt, alarmPendingIntent(context, reminder.id, TYPE_ACTIVATE))
+        }
+    }
+
+    fun canScheduleExactly(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        return context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
+    }
+
+    private fun scheduleAlarm(alarm: AlarmManager, triggerAt: Long, operation: PendingIntent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarm.canScheduleExactAlarms()) {
+            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, operation)
+            return
+        }
+        try {
+            alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, operation)
+        } catch (_: SecurityException) {
+            // Permission may be revoked between the check and set. Keep a fallback alarm registered.
+            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, operation)
         }
     }
 
@@ -128,7 +146,12 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
 
 class ReminderBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val exactAlarmPermissionChanged = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            intent.action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
+            intent.action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            !exactAlarmPermissionChanged
+        ) return
         val pendingResult = goAsync()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope.launch {

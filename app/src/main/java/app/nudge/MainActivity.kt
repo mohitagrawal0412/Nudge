@@ -5,11 +5,13 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.content.Intent
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -106,13 +108,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.content.ContextCompat
 import app.nudge.data.Reminder
 import app.nudge.data.WallpaperStyle
 import app.nudge.ui.NudgeViewModel
+import app.nudge.reminders.ReminderNotifications
 import app.nudge.wallpaper.ReminderWallpaperUpdater
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.text.DateFormat
 import java.util.Date
 import java.util.Calendar
@@ -183,9 +192,19 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
     var clearDeletedConfirmation by remember { mutableStateOf(false) }
     var wallpaperConfirmationOpen by remember { mutableStateOf(false) }
     var wallpaperCustomizationOpen by remember { mutableStateOf(false) }
+    var exactAlarmPrompt by remember { mutableStateOf(false) }
+    var exactAlarmPromptPending by remember { mutableStateOf(false) }
+    var exactAlarmPromptShown by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(scheduledReminders, view) {
+        if (scheduledReminders.isNotEmpty() && !exactAlarmPromptShown && !ReminderNotifications.canScheduleExactly(view.context)) {
+            exactAlarmPromptShown = true
+            exactAlarmPrompt = true
+        }
+    }
     val startVoiceCapture = {
         if (!SpeechRecognizer.isRecognitionAvailable(view.context)) {
             scope.launch { snackbar.showSnackbar("Speech recognition is not available on this phone.") }
@@ -258,6 +277,10 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
     }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) scope.launch { snackbar.showSnackbar("Reminder saved. Allow notifications in Android settings to receive due-time alerts.") }
+        if (exactAlarmPromptPending) {
+            exactAlarmPromptPending = false
+            exactAlarmPrompt = true
+        }
     }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
@@ -268,6 +291,21 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
             speechRecognizer = null
             runCatching { spellCheckerSession?.close() }
             spellCheckerSession = null
+        }
+    }
+    DisposableEffect(lifecycleOwner, model) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) model.onAppResumed()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(lifecycleOwner, model) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                model.checkForElapsedSchedules()
+                delay(15_000L)
+            }
         }
     }
     val restoreWallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -470,14 +508,36 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
             if (saved) {
                 editing = null
                 if (creatingScheduled) { input = ""; creatingScheduled = false }
-                if (dueAt != null && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(view.context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                val needsNotifications = dueAt != null && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(view.context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                val needsExactAlarmAccess = (dueAt != null || scheduledAt != null) && !ReminderNotifications.canScheduleExactly(view.context)
+                if (needsNotifications) {
+                    exactAlarmPromptPending = needsExactAlarmAccess
                     notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
+                } else if (needsExactAlarmAccess) exactAlarmPrompt = true
             } else scope.launch { snackbar.showSnackbar("An active reminder already has that text") }
         }
         if (creatingScheduled) model.add(text, important, dueAt, scheduledAt, onSaved)
         else model.edit(target, text, important, dueAt, scheduledAt, onSaved)
     }
+    if (exactAlarmPrompt) AlertDialog(
+        onDismissRequest = { exactAlarmPrompt = false },
+        title = { Text("Allow on-time schedules?") },
+        text = { Text("Android is currently allowed to delay Nudge's reminder alarms. Allow Alarms & reminders so scheduled tasks can appear closer to the time you chose. If you skip this, Android may activate them later.") },
+        confirmButton = {
+            TextButton(onClick = {
+                exactAlarmPrompt = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${view.context.packageName}"))
+                    runCatching { view.context.startActivity(intent) }
+                        .onFailure { scope.launch { snackbar.showSnackbar("Open Android Settings → Apps → Nudge → Alarms & reminders.") } }
+                }
+            }) { Text("Open settings") }
+        },
+        dismissButton = { TextButton(onClick = { exactAlarmPrompt = false }) { Text("Not now") } },
+        containerColor = palette.background,
+        titleContentColor = palette.ink,
+        textContentColor = palette.ink
+    )
     if (historyOpen) CompletedHistoryDialog(
         reminders = completedReminders,
         palette = palette,
