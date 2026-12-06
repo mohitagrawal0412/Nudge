@@ -33,6 +33,7 @@ import android.content.res.Configuration
 import app.nudge.MainActivity
 import app.nudge.data.ReminderDatabase
 import app.nudge.wallpaper.ReminderWallpaperUpdater
+import app.nudge.reminders.ReminderNotifications
 
 class NudgeWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -74,6 +75,7 @@ class NudgeWidgetReceiver : GlanceAppWidgetReceiver() {
 class CompleteReminderAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val id = parameters[NudgeWidget.ReminderIdKey] ?: return
+        ReminderNotifications.cancel(context, id)
         ReminderDatabase.get(context).reminderDao().setCompleted(id, System.currentTimeMillis())
         NudgeWidgetUpdater.refreshNow(context)
         ReminderWallpaperUpdater.refreshIfEnabled(context)

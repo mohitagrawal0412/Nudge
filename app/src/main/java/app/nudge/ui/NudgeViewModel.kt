@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import app.nudge.NudgeApplication
 import app.nudge.data.Reminder
 import app.nudge.data.ReminderRepository
+import app.nudge.data.WallpaperStyle
+import app.nudge.reminders.ReminderNotifications
 import app.nudge.widget.NudgeWidgetUpdater
 import app.nudge.wallpaper.ReminderWallpaperUpdater
 import kotlinx.coroutines.CancellationException
@@ -22,6 +24,7 @@ class NudgeViewModel(application: Application) : AndroidViewModel(application) {
     val completedReminders = repository.completed.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val darkTheme = repository.darkTheme.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
     val wallpaperEnabled = repository.wallpaperEnabled.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    val wallpaperStyle = repository.wallpaperStyle.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WallpaperStyle())
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val messages = _messages.asSharedFlow()
 
@@ -29,20 +32,38 @@ class NudgeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { refreshSurfaces() }
     }
 
-    fun add(text: String, onResult: (Boolean) -> Unit) = viewModelScope.launch {
-        val added = repository.add(text)
+    fun add(text: String, important: Boolean = false, dueAt: Long? = null, onResult: (Boolean) -> Unit) = viewModelScope.launch {
+        val added = repository.add(text, important, dueAt)
+        if (added && dueAt != null) repository.activeSnapshot().firstOrNull { it.text == text.trim().replace(Regex("\\s+"), " ") }?.let { ReminderNotifications.schedule(getApplication(), it) }
         if (added) refreshSurfaces()
         onResult(added)
     }
-    fun edit(reminder: Reminder, text: String, onResult: (Boolean) -> Unit) = viewModelScope.launch {
-        val saved = repository.edit(reminder, text)
+    fun edit(reminder: Reminder, text: String, important: Boolean = reminder.important, dueAt: Long? = reminder.dueAt, onResult: (Boolean) -> Unit) = viewModelScope.launch {
+        val saved = repository.edit(reminder, text, important, dueAt)
+        if (saved) {
+            ReminderNotifications.cancel(getApplication(), reminder.id)
+            repository.activeSnapshot().firstOrNull { it.id == reminder.id }?.let { ReminderNotifications.schedule(getApplication(), it) }
+        }
         if (saved) refreshSurfaces()
         onResult(saved)
     }
-    fun complete(id: String) = viewModelScope.launch { repository.complete(id); refreshSurfaces() }
-    fun undo(id: String) = viewModelScope.launch { repository.undo(id); refreshSurfaces() }
-    fun delete(id: String) = viewModelScope.launch { repository.delete(id); refreshSurfaces() }
-    fun restore(reminder: Reminder) = viewModelScope.launch { repository.restore(reminder); refreshSurfaces() }
+    fun complete(id: String) = viewModelScope.launch {
+        ReminderNotifications.cancel(getApplication(), id)
+        repository.complete(id)
+        refreshSurfaces()
+    }
+    fun undo(id: String) = viewModelScope.launch {
+        repository.undo(id)
+        repository.activeSnapshot().firstOrNull { it.id == id }?.let { ReminderNotifications.schedule(getApplication(), it) }
+        refreshSurfaces()
+    }
+    fun delete(id: String) = viewModelScope.launch { ReminderNotifications.cancel(getApplication(), id); repository.delete(id); refreshSurfaces() }
+    fun restore(reminder: Reminder) = viewModelScope.launch { repository.restore(reminder); ReminderNotifications.schedule(getApplication(), reminder); refreshSurfaces() }
+
+    fun setWallpaperStyle(style: WallpaperStyle) = viewModelScope.launch {
+        repository.setWallpaperStyle(style)
+        refreshWallpaper()
+    }
 
     fun setDarkTheme(enabled: Boolean) = viewModelScope.launch {
         repository.setDarkTheme(enabled)

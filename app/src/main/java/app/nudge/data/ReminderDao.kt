@@ -8,11 +8,14 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ReminderDao {
-    @Query("SELECT * FROM reminders WHERE completedAt IS NULL ORDER BY sortOrder ASC, createdAt DESC")
+    @Query("SELECT * FROM reminders WHERE completedAt IS NULL ORDER BY important DESC, sortOrder ASC, createdAt DESC")
     fun observeActive(): Flow<List<Reminder>>
 
-    @Query("SELECT * FROM reminders WHERE completedAt IS NULL ORDER BY sortOrder ASC, createdAt DESC")
+    @Query("SELECT * FROM reminders WHERE completedAt IS NULL ORDER BY important DESC, sortOrder ASC, createdAt DESC")
     suspend fun activeSnapshot(): List<Reminder>
+
+    @Query("SELECT * FROM reminders WHERE completedAt IS NULL AND dueAt IS NOT NULL")
+    suspend fun scheduledSnapshot(): List<Reminder>
 
     @Query("SELECT * FROM reminders WHERE completedAt IS NOT NULL ORDER BY completedAt DESC")
     fun observeCompleted(): Flow<List<Reminder>>

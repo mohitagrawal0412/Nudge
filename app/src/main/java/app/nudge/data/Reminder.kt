@@ -9,5 +9,7 @@ data class Reminder(
     val text: String,
     val createdAt: Long,
     val completedAt: Long? = null,
-    val sortOrder: Int = 0
+    val sortOrder: Int = 0,
+    val important: Boolean = false,
+    val dueAt: Long? = null
 )
