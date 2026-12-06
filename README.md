@@ -1,30 +1,49 @@
 # Nudge
 
-Nudge is a small, private Android utility for holding everyday reminders in view. It stores everything locally and declares no `INTERNET` permission, account, analytics, or backend.
+Nudge is an Android reminder app that keeps active tasks visible on your home-screen wallpaper. Tasks and preferences are stored locally on the device.
+
+## Features
+
+- **Manage reminders:** add, edit, complete, undo, and delete tasks. Tap a task to change its text, mark it Important, or set or clear its due date and time.
+- **Important tasks:** Important items appear first in the app and stand out on the reminder wallpaper.
+- **Due-time notifications:** schedule a notification for a task. Android battery saving can delay delivery. Notifications require permission on Android 13 and later.
+- **Type or speak:** use the main entry field to type a task or tap **Speak**. Nudge fills the same editable field with the transcript; review it and tap **Add** to save. Android's spell checker may correct likely typos. Speech recognition uses the phone's selected recognition service, which may send audio online.
+- **Completed history:** completed items remain in **Completed**, where they can be reopened or deleted.
+- **Reminder wallpaper:** with the feature enabled, active tasks are rendered on the home wallpaper and refreshed as the list changes. Important items are emphasized. The wallpaper is sized to one screen to avoid horizontal movement between home pages.
+- **Wallpaper style:** choose text size, alignment, text color, and background style in **Settings → Customize reminder wallpaper**.
+- **Restore your wallpaper:** choose the home wallpaper image in Settings. Nudge restores that saved still image when the active list becomes empty. The lock screen is unchanged.
+- **Home-screen widget:** the widget shows up to four active reminders and lets you complete an item. An empty widget shows no reminder rows.
+- **Quick Settings tile:** add **Nudge add** to Quick Settings for a compact text-entry dialog.
+- **App icon:** the launcher icon uses the supplied Nudge bell artwork.
+
+## Privacy
+
+Reminder text and app preferences are stored locally. The app does not declare Android's `INTERNET` permission and has no account, analytics service, or backend. Voice recognition is performed by Android's selected speech service; that service may process audio online. Microphone access is requested only when you tap **Speak**.
 
 ## Open and run
 
 1. Open this `nudge/` directory in Android Studio.
 2. Let Gradle sync, then run the `app` configuration on an Android 8.0+ device or emulator.
-3. To add the widget, long-press the launcher home screen, open **Widgets**, and choose **Nudge**.
+3. Grant microphone permission when prompted if you want to use voice input.
+4. To add the Quick Settings tile, open the notification shade, choose **Edit**, and drag **Nudge add** into the active tiles.
+5. To add the widget, long-press the home screen, open **Widgets**, and choose **Nudge**.
 
-The project uses Android SDK 36 and Android Studio's JDK 17. Open it in Android Studio to let the IDE configure the local SDK path, or set `ANDROID_HOME` before using Gradle from a terminal.
+The project uses Android SDK 36 and Android Studio's JDK 17. Android Studio can configure the local SDK path, or set `ANDROID_HOME` before building from a terminal.
 
-## MVP behavior
+## Build
 
-- Capture, edit, complete, undo completion, and swipe left to delete reminders.
-- Completed reminders remain in **Completed** history, sorted newest first, with actions to reopen or delete them.
-- **Quick Settings capture:** add the Nudge tile to Quick Settings; tapping it opens a one-line capture dialog and saves directly to the reminder list.
-- **Voice stamp shortcut:** pin the Voice stamp shortcut from Settings. Tap Start, wait for Listening, speak the full reminder, and tap Finish. Review and edit the transcript before adding it. It requires microphone permission and an Android speech recognition service. Nudge uses the system-selected recognizer (Google on many devices); that service may send audio online. Nudge itself does not have the `INTERNET` permission.
-- Active reminders persist in Room. Dark appearance is stored in DataStore.
-- The Glance widget reads the same Room database, shows up to four reminders plus an overflow count, opens the app when tapped, and lets the user complete an item from the widget.
-- An empty widget draws no reminder rows so the launcher wallpaper remains visible.
-- On a fresh install, **Reminder wallpaper** is enabled: adding an active reminder replaces the home wallpaper with a warm minimalist reminder layout and refreshes it after changes. The wallpaper uses a slim accent mark and subtle dividers rather than checkbox circles. It is rendered at one screen's size to prevent horizontal parallax while swiping between home pages. Choose the home wallpaper image in Settings if you want Nudge to restore it when the list becomes empty; Nudge crops that selected image to one screen to avoid panning. Android 13+ does not let ordinary apps read the current wallpaper directly, so Nudge needs the image selected by the user. Without a saved image, it returns to Android's built-in default. The lock screen is unchanged.
-- Reminders are local. The manifest does not request `INTERNET`; there is no network client, account, or backend.
-- The app does not intercept hardware volume buttons or provide an iOS Lock Screen control; this project is Android-only.
+Build a debug APK from the repository root:
 
-## Build and checks
+```powershell
+.\gradlew.bat :app:assembleDebug
+```
 
-From this directory, run `gradlew.bat :app:assembleDebug` to build the debug APK and `gradlew.bat :app:connectedDebugAndroidTest` to run the instrumented tests on a connected device or emulator. The widget's visual blending and launcher sizing should be checked on the target launcher's actual home screen because launchers apply their own padding and tint behavior.
+To create signed release artifacts, configure a local `keystore.properties` file in the repository root with the release keystore path, alias, and passwords, then run:
 
-To add the Quick Settings tile, open the notification shade, choose **Edit**, and drag **Nudge add** into the active tiles. To add the voice shortcut, open Nudge **Settings** and tap **Add voice shortcut**.
+```powershell
+.\gradlew.bat :app:assembleRelease :app:bundleRelease
+```
+
+`keystore.properties` and keystore files are ignored by Git. Keep them private and back them up securely. The release APK is written to `app/build/outputs/apk/release/`; the Play Store bundle is written to `app/build/outputs/bundle/release/`.
+
+Current app version: **1.0.2** (version code **3**).
