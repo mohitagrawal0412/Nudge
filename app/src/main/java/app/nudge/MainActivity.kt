@@ -25,6 +25,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -83,11 +84,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -299,12 +302,12 @@ private fun NudgeScreen(model: NudgeViewModel, isDark: Boolean) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                    Box(
-                        Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(palette.accent),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("N", color = if (isDark) palette.ink else Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    }
+                    Image(
+                        painter = painterResource(R.drawable.nudge_bell_icon),
+                        contentDescription = "Nudge bell icon",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(42.dp).clip(RoundedCornerShape(13.dp))
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text("Nudge", style = MaterialTheme.typography.titleMedium, color = palette.ink, fontWeight = FontWeight.SemiBold)
                         Text("A little more present", style = MaterialTheme.typography.labelSmall, color = palette.muted)
