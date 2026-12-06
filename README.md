@@ -48,4 +48,4 @@ To create signed release artifacts, configure a local `keystore.properties` file
 
 `keystore.properties` and keystore files are ignored by Git. Keep them private and back them up securely. The release APK is written to `app/build/outputs/apk/release/`; the Play Store bundle is written to `app/build/outputs/bundle/release/`.
 
-Current app version: **1.1.0** (version code **4**).
+Current app version: **1.1.0** (version code **5**).
