@@ -132,7 +132,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 when (alarmType) {
                     "due" -> if (reminder.dueAt?.let { it <= now } == true) ReminderNotifications.show(context, reminder)
                     "activate" -> if (dao.activateSchedule(reminderId, now) > 0) {
-                        NudgeWidgetUpdater.refresh(context)
+                        runCatching { NudgeWidgetUpdater.refresh(context) }
                         runCatching { ReminderWallpaperUpdater.refreshIfEnabled(context) }
                     }
                 }
@@ -160,7 +160,7 @@ class ReminderBootReceiver : BroadcastReceiver() {
                 val repository = ReminderRepository(app.database.reminderDao(), app)
                 repository.activateExpiredSchedules()
                 repository.scheduledReminders().forEach { ReminderNotifications.schedule(context, it) }
-                NudgeWidgetUpdater.refresh(context)
+                runCatching { NudgeWidgetUpdater.refresh(context) }
                 runCatching { ReminderWallpaperUpdater.refreshIfEnabled(context) }
             } finally {
                 pendingResult.finish()
